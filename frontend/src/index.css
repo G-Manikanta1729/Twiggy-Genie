@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter", system-ui, -apple-system, sans-serif;
+
+  --color-sprout-50: #f0fdf4;
+  --color-sprout-100: #dcfce7;
+  --color-sprout-200: #bbf7d0;
+  --color-sprout-300: #86efac;
+  --color-sprout-400: #4ade80;
+  --color-sprout-500: #22c55e;
+  --color-sprout-600: #16a34a;
+  --color-sprout-700: #15803d;
+  --color-sprout-800: #166534;
+
+  --color-sky-dome-50: #f0fafc;
+  --color-sky-dome-100: #dbf3f7;
+  --color-sky-dome-200: #bde7ee;
+  --color-sky-dome-500: #0ea5e9;
+  --color-sky-dome-600: #0284c7;
+
+  --color-ink-950: #0b1f1c;
+  --color-ink-900: #102a26;
+  --color-ink-700: #2d4c46;
+  --color-ink-500: #55726c;
+  --color-ink-400: #7f9a94;
+
+  --color-surface-canvas: #f5fbf9;
+  --color-surface-border: #d9eae4;
+
+  --shadow-card: 0 1px 2px rgba(11, 31, 28, 0.04), 0 8px 24px rgba(16, 42, 38, 0.06);
+  --shadow-elevated: 0 2px 4px rgba(11, 31, 28, 0.04), 0 18px 40px rgba(14, 165, 233, 0.08);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-surface-canvas);
+    color: var(--color-ink-900);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.sprout-gradient-bg {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(34, 211, 238, 0.16), transparent 42%),
+    radial-gradient(circle at 88% 12%, rgba(74, 222, 128, 0.18), transparent 45%),
+    linear-gradient(180deg, #effaf8 0%, #f5fbf9 52%, #f8fcfa 100%);
+}
+
+.sprout-glass {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@keyframes floatGentle {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes sproutEntrance {
+  0% {
+    opacity: 0;
+    transform: translateY(14px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes seedlingGrow {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) translateY(6px);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08) translateY(-1px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes particleDrift {
+  0%,
+  100% {
+    opacity: 0.28;
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    opacity: 0.65;
+    transform: translateY(-10px) scale(1.15);
+  }
+}
+
+.animate-float-gentle {
+  animation: floatGentle 4.8s ease-in-out infinite;
+}
+
+.animate-sprout-entrance {
+  animation: sproutEntrance 650ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-seedling-grow {
+  animation: seedlingGrow 900ms cubic-bezier(0.22, 1, 0.36, 1) 250ms both;
+}
+
+.animate-particle-drift {
+  animation: particleDrift 5.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-gentle,
+  .animate-sprout-entrance,
+  .animate-seedling-grow,
+  .animate-particle-drift {
+    animation: none !important;
+  }
+}
