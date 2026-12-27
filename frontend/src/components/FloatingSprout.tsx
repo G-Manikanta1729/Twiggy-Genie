@@ -19,7 +19,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import sproutMascot from "../assets/sprout-mascot.jpg";
 import { useAuth } from "../context/useAuth";
@@ -36,6 +36,14 @@ import {
 import { CompareDishButton } from "./CompareDishButton";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { compactRedundantMenuText } from "../utils/sproutMenuText";
+import {
+  MAX_SPROUT_TEXTAREA_HEIGHT,
+  appendUniqueTranscript,
+  computeAutoGrowTextareaHeight,
+  extractSpeechTranscriptChunk,
+  isAndroidDevice,
+  shouldAutoScrollTextarea,
+} from "../utils/sproutVoice";
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -59,43 +67,6 @@ interface SpeechRecognitionLike {
 
 function activeConvStorageKey(userId: string): string {
   return `twiggy_sprout_active_conv_${userId}`;
-}
-
-function normalizeWord(word: string): string {
-  return word.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
-
-function appendUniqueTranscript(base: string, addition: string): string {
-  const cleanAdd = addition.trim();
-  if (!cleanAdd) return base;
-  const cleanBase = base.trimEnd();
-  if (!cleanBase) return cleanAdd;
-
-  const baseWords = cleanBase.split(/\s+/);
-  const addWords = cleanAdd.split(/\s+/);
-  const maxCheck = Math.min(6, baseWords.length, addWords.length);
-
-  let overlap = 0;
-  for (let k = maxCheck; k >= 1; k -= 1) {
-    let matches = true;
-    for (let i = 0; i < k; i += 1) {
-      if (
-        normalizeWord(baseWords[baseWords.length - k + i]) !==
-        normalizeWord(addWords[i])
-      ) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) {
-      overlap = k;
-      break;
-    }
-  }
-
-  const remaining = addWords.slice(overlap).join(" ").trim();
-  if (!remaining) return base;
-  return `${cleanBase} ${remaining}`;
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
@@ -529,7 +500,13 @@ export function FloatingSprout() {
   const isListeningRef = useRef(false);
   const interimTextRef = useRef("");
   const lastProcessedFinalRef = useRef("");
+  const seenFinalIndicesRef = useRef<Set<number>>(new Set());
+  const restartTimerRef = useRef<number | null>(null);
+  const consecutiveEmptyRestartsRef = useRef(0);
+  const gotResultInSegmentRef = useRef(false);
   const wentHiddenRef = useRef(false);
+  const isVoiceAppendRef = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -620,8 +597,43 @@ export function FloatingSprout() {
   }, []);
 
   useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const prevScrollTop = el.scrollTop;
+    el.style.height = "auto";
+    const { heightPx, overflowY } = computeAutoGrowTextareaHeight(
+      el.scrollHeight,
+      MAX_SPROUT_TEXTAREA_HEIGHT,
+    );
+    el.style.height = `${heightPx}px`;
+    el.style.overflowY = overflowY;
+
+    if (
+      shouldAutoScrollTextarea(
+        {
+          scrollTop: prevScrollTop,
+          clientHeight: el.clientHeight,
+          scrollHeight: el.scrollHeight,
+          selectionStart: el.selectionStart,
+          valueLength: el.value.length,
+        },
+        isVoiceAppendRef.current,
+      )
+    ) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = prevScrollTop;
+    }
+    isVoiceAppendRef.current = false;
+  }, [inputText, isOpen]);
+
+  useEffect(() => {
     return () => {
       isListeningRef.current = false;
+      if (restartTimerRef.current !== null) {
+        window.clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = null;
+      }
       recognitionRef.current?.stop();
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       audioCtxRef.current?.close().catch(() => {});
@@ -663,6 +675,13 @@ export function FloatingSprout() {
     isListeningRef.current = false;
     setIsListening(false);
     setAudioLevel(0);
+
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    seenFinalIndicesRef.current.clear();
+    consecutiveEmptyRestartsRef.current = 0;
 
     try {
       recognitionRef.current?.stop();
@@ -731,6 +750,7 @@ export function FloatingSprout() {
 
     if (interimTextRef.current.trim()) {
       const pendingInterim = interimTextRef.current.trim();
+      isVoiceAppendRef.current = true;
       setInputText((prev) => appendUniqueTranscript(prev, pendingInterim));
       interimTextRef.current = "";
       setInterimText("");
@@ -744,6 +764,7 @@ export function FloatingSprout() {
     }
 
     const Ctor = getSpeechRecognitionCtor();
+    const isAndroid = isAndroidDevice();
     const hasMedia =
       typeof navigator !== "undefined" &&
       Boolean(navigator.mediaDevices?.getUserMedia);
@@ -759,11 +780,18 @@ export function FloatingSprout() {
     setBgFallbackNote(null);
     wentHiddenRef.current = false;
     lastProcessedFinalRef.current = "";
+    seenFinalIndicesRef.current.clear();
+    consecutiveEmptyRestartsRef.current = 0;
+    gotResultInSegmentRef.current = false;
     interimTextRef.current = "";
     setInterimText("");
     audioChunksRef.current = [];
 
-    if (hasMedia) {
+    // On Android Chrome, opening getUserMedia/MediaRecorder alongside SpeechRecognition
+    // holds an exclusive AudioRecord mic lock and prevents speech-to-text from receiving audio.
+    const shouldCaptureMediaStream = hasMedia && !(isAndroid && Boolean(Ctor));
+
+    if (shouldCaptureMediaStream) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         mediaStreamRef.current = stream;
@@ -830,40 +858,35 @@ export function FloatingSprout() {
 
     const recognition = new Ctor();
     recognition.lang = "en-IN";
-    recognition.continuous = true;
+    recognition.continuous = !isAndroid;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
 
     recognition.onresult = (event) => {
-      const startIdx = event.resultIndex ?? 0;
-      let newFinals = "";
-      let liveInterim = "";
+      const { newFinalText, interimText: liveInterim } =
+        extractSpeechTranscriptChunk(
+          event.results,
+          event.resultIndex,
+          seenFinalIndicesRef.current,
+        );
 
-      for (let i = startIdx; i < event.results.length; i += 1) {
-        const res = event.results[i];
-        const piece = res?.[0]?.transcript ?? "";
-        if (!piece) continue;
-        if (res.isFinal) {
-          newFinals = appendUniqueTranscript(newFinals, piece);
-        } else {
-          liveInterim = appendUniqueTranscript(liveInterim, piece);
-        }
+      if (newFinalText || liveInterim) {
+        gotResultInSegmentRef.current = true;
+        consecutiveEmptyRestartsRef.current = 0;
       }
 
-      if (newFinals.trim()) {
+      if (newFinalText) {
         const deduped =
-          lastProcessedFinalRef.current === newFinals.trim()
-            ? ""
-            : newFinals.trim();
+          lastProcessedFinalRef.current === newFinalText ? "" : newFinalText;
         if (deduped) {
           lastProcessedFinalRef.current = deduped;
+          isVoiceAppendRef.current = true;
           setInputText((prev) => appendUniqueTranscript(prev, deduped));
         }
       }
 
-      const trimmedInterim = liveInterim.trim();
-      interimTextRef.current = trimmedInterim;
-      setInterimText(trimmedInterim);
+      interimTextRef.current = liveInterim;
+      setInterimText(liveInterim);
     };
 
     recognition.onerror = (event) => {
@@ -872,17 +895,66 @@ export function FloatingSprout() {
         setChatError(
           "Microphone permission was denied. Please allow mic access in your browser settings.",
         );
+      } else if (event.error === "audio-capture") {
+        stopVoiceRecording({ discardBgAudio: true });
+        setChatError(
+          "No microphone could be accessed. Please check your device microphone and try again.",
+        );
       } else if (event.error === "no-speech") {
         // Silence is normal — never stop or auto-submit
       } else if (event.error !== "aborted") {
         setBgFallbackNote(
-          `Speech recognition paused (${event.error}); audio capture remains active.`,
+          shouldCaptureMediaStream
+            ? `Speech recognition paused (${event.error}); audio capture remains active.`
+            : `Speech recognition paused (${event.error}); tap the mic to retry or type your message.`,
         );
       }
     };
 
     recognition.onend = () => {
-      if (isListeningRef.current) {
+      if (!isListeningRef.current) return;
+
+      // Flush any uncommitted interim speech on Android before restarting a fresh segment
+      if (isAndroid && interimTextRef.current.trim()) {
+        const pending = interimTextRef.current.trim();
+        isVoiceAppendRef.current = true;
+        setInputText((prev) => appendUniqueTranscript(prev, pending));
+        interimTextRef.current = "";
+        setInterimText("");
+      }
+
+      // Reset segment indices because restarted Android/Chrome sessions start again at result index 0
+      seenFinalIndicesRef.current.clear();
+
+      if (isAndroid) {
+        if (!gotResultInSegmentRef.current) {
+          consecutiveEmptyRestartsRef.current += 1;
+        } else {
+          consecutiveEmptyRestartsRef.current = 0;
+        }
+        gotResultInSegmentRef.current = false;
+
+        if (consecutiveEmptyRestartsRef.current >= 4) {
+          stopVoiceRecording({ discardBgAudio: true });
+          setBgFallbackNote(
+            "Stopped listening after no speech was detected. Tap the mic to speak again.",
+          );
+          return;
+        }
+
+        if (restartTimerRef.current !== null) {
+          window.clearTimeout(restartTimerRef.current);
+        }
+        restartTimerRef.current = window.setTimeout(() => {
+          restartTimerRef.current = null;
+          if (!isListeningRef.current) return;
+          try {
+            recognition.start();
+          } catch {
+            // Wait for manual restart
+          }
+        }, 180);
+      } else {
         try {
           recognition.start();
         } catch {
@@ -895,7 +967,12 @@ export function FloatingSprout() {
     try {
       recognition.start();
     } catch {
-      // Ignore duplicate start
+      if (isAndroid) {
+        stopVoiceRecording({ discardBgAudio: true });
+        setChatError(
+          "Could not start speech recognition on this browser. Please type your message instead.",
+        );
+      }
     }
   }
 
@@ -1058,6 +1135,16 @@ export function FloatingSprout() {
       if (abortControllerRef.current === controller) {
         setStreaming(false);
         setActiveTool(null);
+      }
+    }
+  }
+
+  function handleInputKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      if (!streaming && (inputText.trim() || interimText.trim())) {
+        const combined = appendUniqueTranscript(inputText, interimText);
+        void sendMessage(combined);
       }
     }
   }
@@ -1671,7 +1758,7 @@ export function FloatingSprout() {
               </p>
             )}
 
-            <div className="flex items-center gap-1.5 rounded-xl border border-surface-border bg-surface-canvas px-2.5 py-2 focus-within:border-sprout-500 focus-within:bg-white">
+            <div className="flex items-end gap-1.5 rounded-xl border border-surface-border bg-surface-canvas px-2.5 py-2 focus-within:border-sprout-500 focus-within:bg-white">
               <button
                 type="button"
                 disabled={streaming}
@@ -1697,18 +1784,21 @@ export function FloatingSprout() {
                 )}
               </button>
 
-              <input
-                type="text"
+              <textarea
+                ref={textareaRef}
+                rows={1}
                 disabled={streaming}
                 value={inputText}
                 onChange={(e) => setInputText(e.target.value)}
+                onKeyDown={handleInputKeyDown}
                 aria-label="Ask Sprout"
                 placeholder={
                   user
                     ? "Ask Sprout (English or Hinglish)..."
                     : "Ask Sprout to explore restaurants or sign in..."
                 }
-                className="w-full bg-transparent text-xs text-ink-950 outline-none placeholder:text-ink-400 disabled:opacity-60"
+                style={{ maxHeight: `${MAX_SPROUT_TEXTAREA_HEIGHT}px` }}
+                className="min-h-[28px] min-w-0 flex-1 resize-none overflow-y-hidden break-words bg-transparent py-1 text-xs leading-5 text-ink-950 outline-none placeholder:text-ink-400 disabled:opacity-60"
               />
               <button
                 type="submit"
