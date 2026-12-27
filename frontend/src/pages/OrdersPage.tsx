@@ -232,7 +232,7 @@ export function OrdersPage() {
       );
       setFeedback({
         variant: "success",
-        message: `[Test] Order advanced to ${res.order.status.replaceAll("_", " ")}.`,
+        message: `[Test Simulation] Order advanced to ${res.order.status.replaceAll("_", " ")}.`,
       });
     } catch (err) {
       setFeedback({
@@ -463,8 +463,8 @@ export function OrdersPage() {
                         type="button"
                         disabled={advancingId === order.id}
                         onClick={() => void handleFastForwardOrder(order.id)}
-                        title="Testing only: advance order by one stage"
-                        aria-label={`Fast forward order ${order.id} (test only)`}
+                        title="Testing/simulation only (not a real delivery action): advance order by one stage"
+                        aria-label={`Fast forward order ${order.id} (testing simulation only, not a real delivery action)`}
                         className="inline-flex items-center gap-1 rounded-xl border border-dashed border-sky-dome-300 bg-sky-dome-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-dome-700 transition hover:bg-sky-dome-100 disabled:opacity-50"
                       >
                         <FastForward className="h-3 w-3" />

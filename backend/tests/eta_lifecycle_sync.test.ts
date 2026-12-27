@@ -337,10 +337,29 @@ describe("Dynamic ETA, ETA-Aligned Lifecycle, Test-Only Fast Forward & Group Pol
 
     const orderId = await createOrder();
 
-    // Fast Forward disabled when ENABLE_ORDER_FAST_FORWARD=false
+    // Production-mode flag enforcement: disabled by default & when false; enabled ONLY when ENABLE_ORDER_FAST_FORWARD=true
     const prevFlag = process.env.ENABLE_ORDER_FAST_FORWARD;
     const prevEnv = process.env.NODE_ENV;
+    const prevTestCtx = process.env.NODE_TEST_CONTEXT;
     try {
+      // 1. Production with flag removed/unset -> disabled (403)
+      delete process.env.ENABLE_ORDER_FAST_FORWARD;
+      delete process.env.NODE_TEST_CONTEXT;
+      process.env.NODE_ENV = "production";
+      assert.equal(isOrderFastForwardEnabled(), false);
+      const listProdUnset = await api("/api/orders", { token: user.token });
+      assert.equal(listProdUnset.data.fastForwardEnabled, false);
+      const blockedProdUnset = await api(`/api/orders/${orderId}/advance`, {
+        method: "POST",
+        token: user.token,
+      });
+      assert.equal(blockedProdUnset.status, 403);
+      assert.equal(
+        (blockedProdUnset.data.error as { code: string }).code,
+        "FAST_FORWARD_DISABLED",
+      );
+
+      // 2. Production with ENABLE_ORDER_FAST_FORWARD=false -> disabled (403)
       process.env.ENABLE_ORDER_FAST_FORWARD = "false";
       assert.equal(isOrderFastForwardEnabled(), false);
       const listDisabled = await api("/api/orders", { token: user.token });
@@ -350,22 +369,23 @@ describe("Dynamic ETA, ETA-Aligned Lifecycle, Test-Only Fast Forward & Group Pol
         token: user.token,
       });
       assert.equal(blocked.status, 403);
-      assert.equal((blocked.data.error as { code: string }).code, "FAST_FORWARD_DISABLED");
+      assert.equal(
+        (blocked.data.error as { code: string }).code,
+        "FAST_FORWARD_DISABLED",
+      );
 
-      // Fast Forward ALWAYS disabled in production even if ENABLE_ORDER_FAST_FORWARD=true
+      // 3. Production with ENABLE_ORDER_FAST_FORWARD=true -> explicitly enabled (200)
       process.env.ENABLE_ORDER_FAST_FORWARD = "true";
-      process.env.NODE_ENV = "production";
-      assert.equal(isOrderFastForwardEnabled(), false);
-      const blockedProd = await api(`/api/orders/${orderId}/advance`, {
-        method: "POST",
-        token: user.token,
-      });
-      assert.equal(blockedProd.status, 403);
+      assert.equal(isOrderFastForwardEnabled(), true);
+      const listProdEnabled = await api("/api/orders", { token: user.token });
+      assert.equal(listProdEnabled.data.fastForwardEnabled, true);
     } finally {
       if (prevFlag === undefined) delete process.env.ENABLE_ORDER_FAST_FORWARD;
       else process.env.ENABLE_ORDER_FAST_FORWARD = prevFlag;
       if (prevEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prevEnv;
+      if (prevTestCtx === undefined) delete process.env.NODE_TEST_CONTEXT;
+      else process.env.NODE_TEST_CONTEXT = prevTestCtx;
     }
 
     // Re-enabled in test mode; another user cannot advance someone else's order

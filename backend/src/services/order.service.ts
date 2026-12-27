@@ -42,13 +42,13 @@ export function clearOrderLifecycleTimers(orderId: string): void {
 
 export function isOrderFastForwardEnabled(): boolean {
   const flag = process.env.ENABLE_ORDER_FAST_FORWARD?.trim().toLowerCase();
-  if (flag === "false") return false;
-  if (process.env.NODE_ENV === "production" || env.NODE_ENV === "production") {
-    return false;
-  }
   if (flag === "true") {
     return true;
   }
+  if (flag === "false") {
+    return false;
+  }
+  // Disabled by default in production and development; enabled by default only under Node's test runner
   return (
     process.env.NODE_ENV === "test" ||
     Boolean(process.env.NODE_TEST_CONTEXT)
