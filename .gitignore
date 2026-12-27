@@ -63,5 +63,10 @@ report.*.json
 # Generated Prisma artifacts
 backend/src/generated/
 
+# Intermediate feature-recording scratch artifacts
+tools/feature-recording/.raw-supp/
+tools/feature-recording/supplemental-clips/
+tools/feature-recording/.raw-f15/
+
 # IMPORTANT: backend/data/ is intentionally NOT ignored so the supplied
 # challenge dataset remains available and tracked.

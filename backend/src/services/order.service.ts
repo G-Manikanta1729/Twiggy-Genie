@@ -6,6 +6,7 @@ import type { AuthenticatedUser } from "../middleware/auth";
 import type { CancelOrderInput, PlaceOrderInput } from "../schemas/cart.schema";
 import { calculateDeliveryFee, computeCartHash } from "./cart.service";
 import { evaluateDishGuardrails } from "./guardrails.service";
+import { notifyOrderLifecycleTransition } from "./notifications.service";
 
 const CONFIRMATION_TTL_MS = 10 * 60 * 1000;
 const HIGH_VALUE_THRESHOLD = 2000;
@@ -19,7 +20,7 @@ const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
   OUT_FOR_DELIVERY: "DELIVERED",
 };
 
-function scheduleOrderLifecycleSimulation(orderId: string): void {
+export function scheduleOrderLifecycleSimulation(orderId: string): void {
   const steps: Array<{ delayMs: number; from: OrderStatus; to: OrderStatus }> = [
     { delayMs: 5000, from: "PLACED", to: "ACCEPTED" },
     { delayMs: 12000, from: "ACCEPTED", to: "PREPARING" },
@@ -40,10 +41,13 @@ function scheduleOrderLifecycleSimulation(orderId: string): void {
                 ? { outForDeliveryAt: now }
                 : { deliveredAt: now };
 
-        await prisma.order.updateMany({
+        const updated = await prisma.order.updateMany({
           where: { id: orderId, status: step.from },
           data: { status: step.to, ...timestampField },
         });
+        if (updated.count > 0) {
+          await notifyOrderLifecycleTransition(orderId, step.to);
+        }
       } catch {
         // Background simulator ignores transient errors after shutdown
       }
@@ -365,30 +369,181 @@ export async function placeOrder(
     return createdOrder;
   });
 
+  await notifyOrderLifecycleTransition(order.id, "PLACED").catch(() => {});
   scheduleOrderLifecycleSimulation(order.id);
 
   return order;
 }
 
+function formatOrderForUser(
+  order: {
+    id: string;
+    userId: string;
+    restaurantId: string;
+    restaurantName: string;
+    status: OrderStatus;
+    subtotal: number;
+    deliveryFee: number;
+    totalAmount: number;
+    etaMinutes: number;
+    deliveryAddress: string | null;
+    confirmationId: string;
+    placedAt: Date;
+    acceptedAt: Date | null;
+    preparingAt: Date | null;
+    outForDeliveryAt: Date | null;
+    deliveredAt: Date | null;
+    cancelledAt: Date | null;
+    cancellationReason: string | null;
+    items: Array<{
+      id: string;
+      orderId: string;
+      dishId: string;
+      dishName: string;
+      unitPrice: number;
+      quantity: number;
+      lineTotal: number;
+    }>;
+    groupOrder?: {
+      shareCode: string;
+      participants: Array<{
+        id: string;
+        userId: string | null;
+        displayName: string;
+        isOrganizer: boolean;
+      }>;
+      items: Array<{
+        id: string;
+        participantId: string;
+        quantity: number;
+        dish: { id: string; name: string; price: number };
+      }>;
+    } | null;
+  },
+  viewerUserId: string,
+) {
+  const { groupOrder, ...baseOrder } = order;
+  if (!groupOrder) {
+    return { ...baseOrder, groupInfo: null };
+  }
+
+  const isOrganizer = baseOrder.userId === viewerUserId;
+  const myParticipant = groupOrder.participants.find(
+    (p) => p.userId === viewerUserId,
+  );
+  const myItems = myParticipant
+    ? groupOrder.items
+        .filter((gi) => gi.participantId === myParticipant.id)
+        .map((gi) => ({
+          id: gi.id,
+          dishId: gi.dish.id,
+          dishName: gi.dish.name,
+          unitPrice: gi.dish.price,
+          quantity: gi.quantity,
+          lineTotal: gi.dish.price * gi.quantity,
+        }))
+    : [];
+  const mySubtotal = myItems.reduce((sum, item) => sum + item.lineTotal, 0);
+
+  return {
+    ...baseOrder,
+    groupInfo: {
+      shareCode: groupOrder.shareCode,
+      role: isOrganizer ? ("organizer" as const) : ("participant" as const),
+      participants: groupOrder.participants.map((p) => ({
+        displayName: p.displayName,
+        isOrganizer: p.isOrganizer,
+      })),
+      myItems,
+      mySubtotal,
+    },
+  };
+}
+
 export async function listUserOrders(userId: string) {
-  return prisma.order.findMany({
-    where: { userId },
+  const orders = await prisma.order.findMany({
+    where: {
+      OR: [
+        { userId },
+        {
+          groupOrder: {
+            participants: {
+              some: { userId },
+            },
+          },
+        },
+      ],
+    },
     orderBy: { placedAt: "desc" },
-    include: { items: true },
+    include: {
+      items: true,
+      groupOrder: {
+        include: {
+          participants: {
+            orderBy: { joinedAt: "asc" },
+            select: {
+              id: true,
+              userId: true,
+              displayName: true,
+              isOrganizer: true,
+            },
+          },
+          items: {
+            include: {
+              dish: { select: { id: true, name: true, price: true } },
+            },
+          },
+        },
+      },
+    },
   });
+
+  return orders.map((order) => formatOrderForUser(order, userId));
 }
 
 export async function getUserOrderById(userId: string, orderId: string) {
   const order = await prisma.order.findFirst({
-    where: { id: orderId, userId },
-    include: { items: true },
+    where: {
+      id: orderId,
+      OR: [
+        { userId },
+        {
+          groupOrder: {
+            participants: {
+              some: { userId },
+            },
+          },
+        },
+      ],
+    },
+    include: {
+      items: true,
+      groupOrder: {
+        include: {
+          participants: {
+            orderBy: { joinedAt: "asc" },
+            select: {
+              id: true,
+              userId: true,
+              displayName: true,
+              isOrganizer: true,
+            },
+          },
+          items: {
+            include: {
+              dish: { select: { id: true, name: true, price: true } },
+            },
+          },
+        },
+      },
+    },
   });
 
   if (!order) {
     throw notFound("Order not found");
   }
 
-  return order;
+  return formatOrderForUser(order, userId);
 }
 
 export async function cancelUserOrder(
@@ -396,7 +551,7 @@ export async function cancelUserOrder(
   orderId: string,
   input: CancelOrderInput,
 ) {
-  return prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: orderId, userId },
     });
@@ -423,10 +578,13 @@ export async function cancelUserOrder(
       include: { items: true },
     });
   });
+
+  await notifyOrderLifecycleTransition(updated.id, "CANCELLED").catch(() => {});
+  return updated;
 }
 
 export async function advanceUserOrderStatus(userId: string, orderId: string) {
-  return prisma.$transaction(async (tx) => {
+  const updated = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: orderId, userId },
     });
@@ -460,4 +618,7 @@ export async function advanceUserOrderStatus(userId: string, orderId: string) {
       include: { items: true },
     });
   });
+
+  await notifyOrderLifecycleTransition(updated.id, updated.status).catch(() => {});
+  return updated;
 }

@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
@@ -72,6 +73,218 @@
   -webkit-backdrop-filter: blur(14px);
 }
 
+/* ============================================================================
+   Centralized Dark Theme Tokens & Surface Overrides
+   Applied via [data-theme="dark"] / .dark on <html>
+   ============================================================================ */
+.dark {
+  color-scheme: dark;
+
+  --color-ink-950: #f1f7f5;
+  --color-ink-900: #e2eeea;
+  --color-ink-700: #b8cdc6;
+  --color-ink-500: #8fa9a1;
+  --color-ink-400: #6f8b83;
+
+  --color-surface-canvas: #0c1715;
+  --color-surface-border: #203833;
+
+  --color-sprout-50: #0f2920;
+  --color-sprout-100: #143629;
+  --color-sprout-200: #1f4f3c;
+  --color-sprout-300: #2f7d5d;
+
+  --color-sky-dome-50: #0f232c;
+  --color-sky-dome-100: #13313d;
+  --color-sky-dome-200: #1e4b5c;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 28px rgba(0, 0, 0, 0.32);
+  --shadow-elevated: 0 2px 6px rgba(0, 0, 0, 0.4), 0 18px 42px rgba(0, 0, 0, 0.45);
+}
+
+.dark .sprout-gradient-bg {
+  background:
+    radial-gradient(circle at 12% 18%, rgba(14, 165, 233, 0.12), transparent 42%),
+    radial-gradient(circle at 88% 12%, rgba(34, 197, 94, 0.12), transparent 45%),
+    linear-gradient(180deg, #081210 0%, #0b1614 55%, #0e1c19 100%);
+}
+
+.dark .sprout-glass {
+  background: rgba(12, 23, 21, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+@layer utilities {
+  /* Elevated light card surfaces -> dark card surfaces */
+  .dark .bg-white {
+    background-color: #132320;
+  }
+  .dark .bg-white\/95 {
+    background-color: rgba(19, 35, 32, 0.95);
+  }
+  .dark .bg-white\/90 {
+    background-color: rgba(19, 35, 32, 0.9);
+  }
+  .dark .bg-white\/85 {
+    background-color: rgba(19, 35, 32, 0.85);
+  }
+  .dark .bg-white\/80 {
+    background-color: rgba(19, 35, 32, 0.8);
+  }
+  .dark .bg-white\/70 {
+    background-color: rgba(19, 35, 32, 0.7);
+  }
+  .dark .bg-white\/60 {
+    background-color: rgba(19, 35, 32, 0.6);
+  }
+  .dark .hover\:bg-white:hover {
+    background-color: #1a2f2b;
+  }
+  .dark .hover\:bg-white\/70:hover {
+    background-color: rgba(26, 47, 43, 0.75);
+  }
+  /* Keep tiny white indicator dots inside green active buttons crisp */
+  .dark .bg-sprout-600 .bg-white {
+    background-color: #ffffff;
+  }
+
+  /* Keep explicitly dark buttons, tooltips, video frames, backdrops & code blocks dark */
+  .dark .bg-ink-950 {
+    background-color: #07100e;
+  }
+  .dark .bg-ink-950\/35 {
+    background-color: rgba(4, 10, 9, 0.55);
+  }
+  .dark .bg-ink-950\/25 {
+    background-color: rgba(4, 10, 9, 0.42);
+  }
+  .dark .hover\:bg-ink-950\/35:hover {
+    background-color: rgba(4, 10, 9, 0.55);
+  }
+  .dark .hover\:bg-ink-900:hover {
+    background-color: #0f211e;
+  }
+
+  /* Readable secondary text utilities that are not in custom ink scale */
+  .dark .text-ink-600 {
+    color: #9fb8b0;
+  }
+  .dark .text-ink-800 {
+    color: #d2e3de;
+  }
+  .dark .text-sprout-700 {
+    color: #4ade80;
+  }
+  .dark .text-sprout-800 {
+    color: #86efac;
+  }
+  .dark .text-sky-dome-600 {
+    color: #38bdf8;
+  }
+
+  /* Soft semantic backgrounds, borders & text for alerts/badges/chips */
+  .dark .bg-slate-50 {
+    background-color: #142225;
+  }
+  .dark .bg-slate-100 {
+    background-color: #1b2c30;
+  }
+  .dark .bg-slate-200 {
+    background-color: #213a35;
+  }
+  .dark .bg-slate-300 {
+    background-color: #2a4741;
+  }
+  .dark .bg-gray-100 {
+    background-color: #1b2c30;
+  }
+  .dark .bg-gray-200 {
+    background-color: #213a35;
+  }
+  .dark .bg-emerald-50 {
+    background-color: rgba(16, 185, 129, 0.14);
+  }
+  .dark .bg-emerald-100 {
+    background-color: rgba(16, 185, 129, 0.2);
+  }
+  .dark .border-emerald-200 {
+    border-color: rgba(52, 211, 153, 0.35);
+  }
+  .dark .text-emerald-700,
+  .dark .text-emerald-800 {
+    color: #6ee7b7;
+  }
+
+  .dark .bg-amber-50 {
+    background-color: rgba(245, 158, 11, 0.14);
+  }
+  .dark .bg-amber-100 {
+    background-color: rgba(245, 158, 11, 0.2);
+  }
+  .dark .border-amber-200,
+  .dark .border-amber-300 {
+    border-color: rgba(251, 191, 36, 0.35);
+  }
+  .dark .text-amber-700,
+  .dark .text-amber-800,
+  .dark .text-amber-900 {
+    color: #fcd34d;
+  }
+
+  .dark .bg-rose-50,
+  .dark .bg-rose-50\/20 {
+    background-color: rgba(244, 63, 94, 0.14);
+  }
+  .dark .bg-rose-100 {
+    background-color: rgba(244, 63, 94, 0.22);
+  }
+  .dark .border-rose-200,
+  .dark .border-rose-300 {
+    border-color: rgba(251, 113, 133, 0.38);
+  }
+  .dark .text-rose-700,
+  .dark .text-rose-800 {
+    color: #fda4af;
+  }
+  .dark .hover\:bg-rose-50:hover {
+    background-color: rgba(244, 63, 94, 0.22);
+  }
+
+  /* Soft surface gradients (e.g., Auth split panels & Map container) */
+  .dark .from-sky-dome-100 {
+    --tw-gradient-from: #112a33;
+  }
+  .dark .from-sky-dome-50\/70 {
+    --tw-gradient-from: rgba(15, 35, 44, 0.85);
+  }
+  .dark .via-sky-dome-50,
+  .dark .via-white {
+    --tw-gradient-via: #112220;
+  }
+  .dark .to-sprout-50,
+  .dark .to-sprout-50\/70 {
+    --tw-gradient-to: #0f2920;
+  }
+
+  /* Native form controls */
+  .dark input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  .dark select,
+  .dark textarea {
+    background-color: #0e1b18;
+    color: #e8f2ef;
+    border-color: #25423c;
+  }
+  .dark input::placeholder,
+  .dark textarea::placeholder {
+    color: #6f8b83;
+  }
+  .dark select option {
+    background-color: #132320;
+    color: #e8f2ef;
+  }
+}
+
 @keyframes floatGentle {
   0%,
   100% {
@@ -136,11 +349,76 @@
   animation: particleDrift 5.5s ease-in-out infinite;
 }
 
+@keyframes orderStagePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.16);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 7px rgba(34, 197, 94, 0.08);
+  }
+}
+
+@keyframes riderRide {
+  0%,
+  100% {
+    transform: translateX(-3px);
+  }
+  50% {
+    transform: translateX(3px);
+  }
+}
+
+@keyframes orderProgressPulse {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.animate-order-stage-active {
+  animation: orderStagePulse 2.1s ease-in-out infinite;
+}
+
+.animate-rider-ride {
+  animation: riderRide 1.3s ease-in-out infinite;
+}
+
+.animate-order-progress {
+  animation: orderProgressPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes voiceListenPulse {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.animate-voice-listen {
+  animation: voiceListenPulse 1.1s ease-in-out infinite;
+  transform-origin: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-sprout-entrance,
   .animate-seedling-grow,
-  .animate-particle-drift {
+  .animate-particle-drift,
+  .animate-order-stage-active,
+  .animate-rider-ride,
+  .animate-order-progress,
+  .animate-voice-listen {
     animation: none !important;
   }
 }

@@ -31,6 +31,7 @@ export const restaurantMenuQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   vegType: z.enum(["veg", "egg", "nonveg"]).optional(),
   jainOnly: booleanQuery.optional(),
+  minSpice: z.coerce.number().int().min(0).max(5).optional(),
   maxSpice: z.coerce.number().int().min(0).max(5).optional(),
   maxPrice: z.coerce.number().int().min(1).max(50000).optional(),
   respectProfile: booleanQuery.optional(),

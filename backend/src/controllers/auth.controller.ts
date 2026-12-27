@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { unauthorized, badRequest } from "../lib/errors";
+import { clearSessionCookie, setSessionCookie } from "../middleware/auth";
 import {
   createAddressSchema,
   evalTokenSchema,
@@ -39,18 +40,21 @@ function getParamId(req: Request, name = "id"): string {
 export async function handleRegister(req: Request, res: Response): Promise<void> {
   const input = registerSchema.parse(req.body);
   const result = await registerUser(input);
+  setSessionCookie(res, result.token);
   res.status(201).json(result);
 }
 
 export async function handleLogin(req: Request, res: Response): Promise<void> {
   const input = loginSchema.parse(req.body);
   const result = await loginUser(input);
+  setSessionCookie(res, result.token);
   res.status(200).json(result);
 }
 
 export async function handleLogout(req: Request, res: Response): Promise<void> {
   const userId = getAuthenticatedUserId(req);
   await logoutUser(userId);
+  clearSessionCookie(res);
   res.status(200).json({ message: "Signed out successfully" });
 }
 

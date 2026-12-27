@@ -1,4 +1,4 @@
-import type { DietType, Prisma } from "@prisma/client";
+import type { DietType, Prisma, VegType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { notFound } from "../lib/errors";
 import { calculateDeliveryEta, type EtaEstimate } from "../lib/geo";
@@ -7,7 +7,11 @@ import type {
   ListRestaurantsQuery,
   RestaurantMenuQuery,
 } from "../schemas/restaurant.schema";
-import { evaluateDishGuardrails } from "./guardrails.service";
+import {
+  buildDishTransparency,
+  buildRecommendationExplanation,
+  evaluateDishGuardrails,
+} from "./guardrails.service";
 
 const DEFAULT_PREP_FOR_LISTING = 15;
 
@@ -39,6 +43,213 @@ export interface RestaurantCardDto {
   totalDishes: number;
   safeDishesCount: number;
   minDishPrice: number | null;
+}
+
+export type DishDiscoveryStatus =
+  | "SAFE_MATCH_FOUND"
+  | "BLOCKED_BY_GUARDRAILS"
+  | "UNKNOWN_ALLERGEN_DATA"
+  | "NOT_FOUND";
+
+export interface SafeDishSummary {
+  dishId: string;
+  name: string;
+  restaurantId: string;
+  restaurantName: string;
+  price: number;
+  vegType: VegType;
+  jainFriendly: boolean;
+  spiceLevel: number;
+}
+
+export interface DishDiscoveryReport {
+  query: string;
+  status: DishDiscoveryStatus;
+  safeMatches: SafeDishSummary[];
+  blockedCount: number;
+  unknownAllergenCount: number;
+  conflictReasons: string[];
+  safeAlternatives: SafeDishSummary[];
+}
+
+interface CatalogueDishCandidate {
+  id: string;
+  name: string;
+  restaurantId: string;
+  restaurantName: string;
+  vegType: VegType;
+  jainFriendly: boolean;
+  spiceLevel: number;
+  allergens: string[] | null | undefined;
+  price: number;
+  rating: number;
+}
+
+function tokenizeQuery(queryText: string): string[] {
+  return queryText
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+}
+
+export function classifyDishDiscovery(
+  queryText: string,
+  candidates: CatalogueDishCandidate[],
+  profile: {
+    diet: DietType;
+    allergens: string[];
+    maxBudget?: number | null;
+  },
+): DishDiscoveryReport {
+  const normalizedQ = queryText.trim().toLowerCase();
+  const tokens = tokenizeQuery(queryText);
+
+  const matching = candidates.filter((d) => {
+    const lowerName = d.name.toLowerCase();
+    if (!normalizedQ) return false;
+    if (lowerName.includes(normalizedQ)) return true;
+    return tokens.length > 0 && tokens.every((t) => lowerName.includes(t));
+  });
+
+  const safeMatches: SafeDishSummary[] = [];
+  let blockedCount = 0;
+  let unknownAllergenCount = 0;
+  const reasonSet = new Set<string>();
+
+  for (const dish of matching) {
+    const safety = evaluateDishGuardrails(dish, profile);
+    const transparency = buildDishTransparency(dish, profile);
+    if (safety.safe) {
+      safeMatches.push({
+        dishId: dish.id,
+        name: dish.name,
+        restaurantId: dish.restaurantId,
+        restaurantName: dish.restaurantName,
+        price: dish.price,
+        vegType: dish.vegType,
+        jainFriendly: dish.jainFriendly,
+        spiceLevel: dish.spiceLevel,
+      });
+    } else {
+      blockedCount += 1;
+      if (transparency.allergenInfoStatus === "unavailable") {
+        unknownAllergenCount += 1;
+      }
+      for (const r of safety.reasons) {
+        reasonSet.add(r);
+      }
+    }
+  }
+
+  let status: DishDiscoveryStatus;
+  if (safeMatches.length > 0) {
+    status = "SAFE_MATCH_FOUND";
+  } else if (unknownAllergenCount > 0 && blockedCount === unknownAllergenCount) {
+    status = "UNKNOWN_ALLERGEN_DATA";
+  } else if (blockedCount > 0) {
+    status = "BLOCKED_BY_GUARDRAILS";
+  } else {
+    status = "NOT_FOUND";
+  }
+
+  // Only provide verified safe alternatives when no safe exact match was found
+  const safeAlternatives: SafeDishSummary[] = [];
+  if (safeMatches.length === 0) {
+    const safePool = candidates
+      .filter((d) => evaluateDishGuardrails(d, profile).safe)
+      .sort((a, b) => {
+        const aTokenHits = tokens.filter((t) =>
+          a.name.toLowerCase().includes(t),
+        ).length;
+        const bTokenHits = tokens.filter((t) =>
+          b.name.toLowerCase().includes(t),
+        ).length;
+        if (bTokenHits !== aTokenHits) return bTokenHits - aTokenHits;
+        return b.rating - a.rating;
+      });
+
+    for (const d of safePool.slice(0, 6)) {
+      safeAlternatives.push({
+        dishId: d.id,
+        name: d.name,
+        restaurantId: d.restaurantId,
+        restaurantName: d.restaurantName,
+        price: d.price,
+        vegType: d.vegType,
+        jainFriendly: d.jainFriendly,
+        spiceLevel: d.spiceLevel,
+      });
+    }
+  }
+
+  return {
+    query: queryText,
+    status,
+    safeMatches: safeMatches.slice(0, 8),
+    blockedCount,
+    unknownAllergenCount,
+    conflictReasons: Array.from(reasonSet),
+    safeAlternatives,
+  };
+}
+
+export async function discoverMatchingDishesInCatalogue(
+  queryText: string,
+  options: {
+    city?: string;
+    restaurantId?: string;
+    onlyOpen?: boolean;
+    vegOnly?: boolean;
+    jainOnly?: boolean;
+    maxPrice?: number | null;
+    user?: AuthenticatedUser;
+  },
+): Promise<DishDiscoveryReport> {
+  const effectiveDiet: DietType = options.jainOnly
+    ? "jain"
+    : options.vegOnly
+      ? "veg"
+      : options.user?.diet ?? "nonveg";
+  const effectiveAllergens = options.user?.allergens ?? [];
+  const effectiveBudget =
+    options.maxPrice ?? options.user?.budget ?? null;
+
+  const dishes = await prisma.dish.findMany({
+    where: {
+      ...(options.restaurantId ? { restaurantId: options.restaurantId } : {}),
+      restaurant: {
+        ...(options.onlyOpen !== false ? { isOpen: true } : {}),
+        ...(options.city
+          ? { city: { equals: options.city, mode: "insensitive" } }
+          : {}),
+      },
+    },
+    include: {
+      restaurant: {
+        select: { name: true },
+      },
+    },
+    orderBy: { rating: "desc" },
+  });
+
+  const candidates: CatalogueDishCandidate[] = dishes.map((d) => ({
+    id: d.id,
+    name: d.name,
+    restaurantId: d.restaurantId,
+    restaurantName: d.restaurant.name,
+    vegType: d.vegType,
+    jainFriendly: d.jainFriendly,
+    spiceLevel: d.spiceLevel,
+    allergens: d.allergens,
+    price: d.price,
+    rating: d.rating,
+  }));
+
+  return classifyDishDiscovery(queryText, candidates, {
+    diet: effectiveDiet,
+    allergens: effectiveAllergens,
+    maxBudget: effectiveBudget,
+  });
 }
 
 export async function getDiscoveryMetadata() {
@@ -199,6 +410,17 @@ export async function listRestaurants(
   const start = (safePage - 1) * query.limit;
   const items = enriched.slice(start, start + query.limit);
 
+  const dishDiscovery = query.q
+    ? await discoverMatchingDishesInCatalogue(query.q, {
+        city: effectiveCity,
+        onlyOpen: query.onlyOpen ?? true,
+        vegOnly: query.vegOnly,
+        jainOnly: query.jainOnly,
+        maxPrice: activeMaxPrice ?? null,
+        user: respectProfile ? user : undefined,
+      })
+    : undefined;
+
   return {
     items,
     pagination: {
@@ -216,6 +438,7 @@ export async function listRestaurants(
             city: user.city,
           }
         : null,
+    ...(dishDiscovery ? { dishDiscovery } : {}),
   };
 }
 
@@ -285,8 +508,13 @@ export async function getRestaurantMenu(
       restaurantId,
       ...(query.vegType ? { vegType: query.vegType } : {}),
       ...(query.jainOnly ? { jainFriendly: true, vegType: "veg" } : {}),
-      ...(query.maxSpice !== undefined
-        ? { spiceLevel: { lte: query.maxSpice } }
+      ...(query.minSpice !== undefined || query.maxSpice !== undefined
+        ? {
+            spiceLevel: {
+              ...(query.minSpice !== undefined ? { gte: query.minSpice } : {}),
+              ...(query.maxSpice !== undefined ? { lte: query.maxSpice } : {}),
+            },
+          }
         : {}),
       ...(query.maxPrice !== undefined ? { price: { lte: query.maxPrice } } : {}),
       ...(query.q ? { name: { contains: query.q, mode: "insensitive" } } : {}),
@@ -298,8 +526,7 @@ export async function getRestaurantMenu(
   const onlySafe = query.onlySafe ?? false;
   const userCoords = await getUserDefaultCoords(user?.id);
 
-  const items = dishes
-    .map((dish) => {
+  const evaluated = dishes.map((dish) => {
       const safety =
         respectProfile && user
           ? evaluateDishGuardrails(dish, {
@@ -315,6 +542,32 @@ export async function getRestaurantMenu(
               matchedAllergens: [] as string[],
               reasons: [] as string[],
             };
+
+      const effectiveDiet = respectProfile && user ? user.diet : "nonveg";
+      const effectiveAllergens = respectProfile && user ? user.allergens : [];
+      const effectiveBudget =
+        query.maxPrice ?? (respectProfile && user ? user.budget : null);
+
+      const transparency = buildDishTransparency(dish, {
+        diet: effectiveDiet,
+        allergens: effectiveAllergens,
+        maxBudget: effectiveBudget,
+      });
+
+      const whyRecommended = buildRecommendationExplanation(
+        dish,
+        restaurant,
+        {
+          diet: effectiveDiet,
+          allergens: effectiveAllergens,
+          budget: effectiveBudget,
+        },
+        {
+          maxPrice: query.maxPrice ?? null,
+          minSpice: query.minSpice ?? null,
+          cuisine: restaurant.cuisine,
+        },
+      );
 
       return {
         id: dish.id,
@@ -335,9 +588,37 @@ export async function getRestaurantMenu(
           userLng: userCoords.lng,
         }),
         safety,
+        transparency,
+        whyRecommended,
       };
-    })
-    .filter((item) => (!onlySafe ? true : item.safety.safe));
+    });
+
+  const items = evaluated.filter((item) => (!onlySafe ? true : item.safety.safe));
+  const blockedItems = evaluated.filter((item) => !item.safety.safe);
+  const unknownAllergenCount = blockedItems.filter(
+    (item) => item.transparency.allergenInfoStatus === "unavailable",
+  ).length;
+  const blockedReasonSet = new Set<string>();
+  for (const b of blockedItems) {
+    for (const r of b.safety.reasons) {
+      blockedReasonSet.add(r);
+    }
+  }
+
+  const blockedSummary =
+    blockedItems.length > 0
+      ? {
+          blockedCount: blockedItems.length,
+          unknownAllergenCount,
+          conflictReasons: Array.from(blockedReasonSet),
+          status:
+            items.length > 0
+              ? ("SAFE_MATCH_FOUND" as const)
+              : unknownAllergenCount === blockedItems.length
+                ? ("UNKNOWN_ALLERGEN_DATA" as const)
+                : ("BLOCKED_BY_GUARDRAILS" as const),
+        }
+      : null;
 
   return {
     restaurant: {
@@ -361,5 +642,6 @@ export async function getRestaurantMenu(
             budget: user.budget,
           }
         : null,
+    ...(blockedSummary ? { blockedSummary } : {}),
   };
 }

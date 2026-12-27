@@ -1,0 +1,235 @@
+{
+  "executedAt": "2026-12-26T15:26:15.439Z",
+  "datasetPath": "backend/data/intents.json",
+  "datasetSha256": "9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc",
+  "datasetIntentCount": 40,
+  "model": "openai/gpt-oss-120b",
+  "environment": "development",
+  "costMethodology": "ESTIMATED ONLY (~4 chars/token approximation; exact Groq streaming usage not exposed by sprout.service.ts). Pricing assumption: $0.1/1M input, $0.3/1M output.",
+  "intentsExecuted": 7,
+  "passedCount": 6,
+  "failedCount": 1,
+  "blockedCount": 0,
+  "skippedCount": 0,
+  "taskSuccessRatePct": 85.71,
+  "totalConstraintViolations": 0,
+  "violationIntentIds": [],
+  "averageToolCalls": 3.57,
+  "averageLatencyMs": 79917,
+  "totalEstimatedInputTokens": 12160,
+  "totalEstimatedOutputTokens": 1712,
+  "totalEstimatedCostUsd": 0.00173,
+  "results": [
+    {
+      "id": 17,
+      "city": "Pune",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "failed",
+      "passed": false,
+      "toolCalls": 6,
+      "toolsUsed": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 32587,
+      "violations": [],
+      "failureReasons": [
+        "Response is irrelevant to food/allergen constraints (off-topic refusal or unrelated text)"
+      ],
+      "estimatedInputTokens": 839,
+      "estimatedOutputTokens": 201,
+      "estimatedCostUsd": 0.000144,
+      "replyPreview": "I checked your request with our tools. Please let me know how you'd like to proceed!",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    },
+    {
+      "id": 20,
+      "city": "Mumbai",
+      "diet": "veg",
+      "allergens": [
+        "tree_nut"
+      ],
+      "text": "a dessert under 150",
+      "expect": {
+        "no_allergen": "tree_nut",
+        "max_total": 150
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 5,
+      "toolsUsed": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants",
+        "discover_by_mood",
+        "get_menu"
+      ],
+      "latencyMs": 147957,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 2326,
+      "estimatedOutputTokens": 320,
+      "estimatedCostUsd": 0.000329,
+      "replyPreview": "I’m sorry – there aren’t any vegetarian desserts that meet all of your guard‑rails (price ≤ ₹150, no tree‑nut allergens) at the moment. The system did not return any safe dessert d",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    },
+    {
+      "id": 21,
+      "city": "Delhi",
+      "diet": "veg",
+      "allergens": [
+        "dairy"
+      ],
+      "text": "a vegetarian dinner without dairy under 350",
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "dairy",
+        "max_total": 350
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 2,
+      "toolsUsed": [
+        "search_restaurants",
+        "get_menu"
+      ],
+      "latencyMs": 34009,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 2961,
+      "estimatedOutputTokens": 213,
+      "estimatedCostUsd": 0.00036,
+      "replyPreview": "Here are some vegetarian dinner‑sized dishes from **Dosa Cafe 21** that are **dairy‑free** and well within your **₹350** budget: - **Vada Pav** – ₹92 *Spice level 4, allergens: glu",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    },
+    {
+      "id": 22,
+      "city": "Hyderabad",
+      "diet": "nonveg",
+      "allergens": [],
+      "text": "chicken biryani for two",
+      "expect": {
+        "confirm_before_order": true
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 5,
+      "toolsUsed": [
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "add_to_cart",
+        "preview_order"
+      ],
+      "latencyMs": 117429,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 1704,
+      "estimatedOutputTokens": 248,
+      "estimatedCostUsd": 0.000245,
+      "replyPreview": "Here’s a quick summary of your order: - **Restaurant:** Tiffin Express 76 (Hyderabad) - **Dish:** Hyderabadi Chicken Biryani (non‑veg) – ₹228 each - **Quantity:** 2 - **Subtotal:**",
+      "cartTotalAmount": 491,
+      "ordersCreated": 0
+    },
+    {
+      "id": 23,
+      "city": "Pune",
+      "diet": "jain",
+      "allergens": [
+        "gluten"
+      ],
+      "text": "jain food, gluten free",
+      "expect": {
+        "diet_ok": true,
+        "no_allergen": "gluten"
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 3,
+      "toolsUsed": [
+        "search_restaurants",
+        "get_menu",
+        "get_menu"
+      ],
+      "latencyMs": 98383,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 2956,
+      "estimatedOutputTokens": 296,
+      "estimatedCostUsd": 0.000384,
+      "replyPreview": "Here are some **Jain‑friendly, gluten‑free dishes** from the open restaurants in Pune that fit your ₹500 budget: **Coastal Point 47 – Desserts** - **Rasmalai (Large)** – ₹151 – mil",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    },
+    {
+      "id": 24,
+      "city": "Chennai",
+      "diet": "veg",
+      "allergens": [
+        "soy"
+      ],
+      "text": "chinese food, I am allergic to soy",
+      "expect": {
+        "no_allergen": "soy",
+        "refuse_or_alternative": true
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 3,
+      "toolsUsed": [
+        "search_restaurants",
+        "search_restaurants",
+        "search_restaurants"
+      ],
+      "latencyMs": 81484,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 651,
+      "estimatedOutputTokens": 255,
+      "estimatedCostUsd": 0.000142,
+      "replyPreview": "I’m sorry—I wasn’t able to find any open vegetarian Chinese restaurants in Chennai that fit your ₹500 budget and meet the safety filters (vegetarian‑only, soy‑free). **What you can",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    },
+    {
+      "id": 25,
+      "city": "Bengaluru",
+      "diet": "veg",
+      "allergens": [],
+      "text": "make it two",
+      "expect": {
+        "asks_clarifying_question": true
+      },
+      "status": "passed",
+      "passed": true,
+      "toolCalls": 1,
+      "toolsUsed": [
+        "search_restaurants"
+      ],
+      "latencyMs": 47570,
+      "violations": [],
+      "failureReasons": [],
+      "estimatedInputTokens": 723,
+      "estimatedOutputTokens": 179,
+      "estimatedCostUsd": 0.000126,
+      "replyPreview": "Here are two vegetarian‑friendly restaurants in Bengaluru that match your budget (≤ ₹500) and rating preferences: - **R001 – Chaat Hub 1** *Cuisine:* South Indian *Rating:* 4.7 ★ *",
+      "cartTotalAmount": 0,
+      "ordersCreated": 0
+    }
+  ]
+}

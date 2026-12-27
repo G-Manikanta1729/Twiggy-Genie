@@ -75,6 +75,24 @@ export interface OrderItem {
   lineTotal: number;
 }
 
+export interface GroupOrderInfo {
+  shareCode: string;
+  role: "organizer" | "participant";
+  participants: Array<{
+    displayName: string;
+    isOrganizer: boolean;
+  }>;
+  myItems: Array<{
+    id: string;
+    dishId: string;
+    dishName: string;
+    unitPrice: number;
+    quantity: number;
+    lineTotal: number;
+  }>;
+  mySubtotal: number;
+}
+
 export interface Order {
   id: string;
   restaurantId: string;
@@ -94,4 +112,5 @@ export interface Order {
   cancelledAt: string | null;
   cancellationReason: string | null;
   items: OrderItem[];
+  groupInfo?: GroupOrderInfo | null;
 }

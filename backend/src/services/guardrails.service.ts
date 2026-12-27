@@ -133,3 +133,137 @@ export function evaluateDishGuardrails(
     reasons,
   };
 }
+
+export interface DishTransparency {
+  recordedAllergens: string[];
+  ingredientInfoStatus: "unavailable";
+  allergenInfoStatus: "recorded" | "none_recorded" | "unavailable";
+  dietCompatible: boolean;
+  allergenSafe: boolean;
+  matchedAllergens: string[];
+  exclusionReasons: string[];
+  summary: string;
+}
+
+export function buildDishTransparency(
+  dish: GuardrailDishInput,
+  options: {
+    diet: DietType;
+    allergens: string[];
+    maxBudget?: number | null;
+  },
+): DishTransparency {
+  const evalResult = evaluateDishGuardrails(dish, options);
+  const recordedAllergens = Array.isArray(dish.allergens)
+    ? dish.allergens.filter(
+        (a): a is string => typeof a === "string" && a.trim().length > 0,
+      )
+    : [];
+  const hasArray = Array.isArray(dish.allergens);
+
+  const allergenInfoStatus: DishTransparency["allergenInfoStatus"] = !hasArray
+    ? "unavailable"
+    : recordedAllergens.length > 0
+      ? "recorded"
+      : "none_recorded";
+
+  let summary: string;
+  if (!evalResult.allergenSafe) {
+    if (allergenInfoStatus === "unavailable") {
+      summary =
+        "Excluded safely because allergen metadata is unavailable and cannot be confirmed safe for your restrictions.";
+    } else {
+      summary = `Excluded because recorded allergen information (${evalResult.matchedAllergens.join(", ")}) conflicts with your saved restrictions.`;
+    }
+  } else if (!evalResult.dietAllowed) {
+    summary = `Incompatible with your ${options.diet} dietary preference (${dish.vegType}).`;
+  } else if (recordedAllergens.length > 0) {
+    summary = `Recorded allergens: ${recordedAllergens.join(", ")}. Full ingredient list is unavailable in the catalogue.`;
+  } else {
+    summary =
+      "No allergens recorded in catalogue metadata; full ingredient list is unavailable.";
+  }
+
+  return {
+    recordedAllergens,
+    ingredientInfoStatus: "unavailable",
+    allergenInfoStatus,
+    dietCompatible: evalResult.dietAllowed,
+    allergenSafe: evalResult.allergenSafe,
+    matchedAllergens: evalResult.matchedAllergens,
+    exclusionReasons: evalResult.reasons,
+    summary,
+  };
+}
+
+export interface RecommendationExplanation {
+  reasons: string[];
+  unavailableData: string[];
+}
+
+export function buildRecommendationExplanation(
+  dish: GuardrailDishInput & { spiceLevel?: number | null },
+  restaurant: { name: string; isOpen?: boolean | null; cuisine?: string | null },
+  userProfile: { diet: DietType; allergens: string[]; budget?: number | null },
+  requested?: { maxPrice?: number | null; minSpice?: number | null; cuisine?: string | null },
+): RecommendationExplanation {
+  const reasons: string[] = [];
+  const unavailableData: string[] = [
+    "Full ingredient breakdown is not provided in the restaurant catalogue.",
+  ];
+
+  const evalResult = evaluateDishGuardrails(dish, {
+    diet: userProfile.diet,
+    allergens: userProfile.allergens,
+    maxBudget: requested?.maxPrice ?? userProfile.budget ?? null,
+  });
+
+  if (evalResult.dietAllowed) {
+    reasons.push(`Matches your ${userProfile.diet} dietary preference`);
+  }
+
+  if (Array.isArray(dish.allergens)) {
+    if (userProfile.allergens.length > 0 && evalResult.allergenSafe) {
+      reasons.push(
+        `No recorded conflict with your saved allergens (${userProfile.allergens.join(", ")})`,
+      );
+    } else if (dish.allergens.length === 0) {
+      reasons.push("No allergens recorded in catalogue metadata");
+    }
+  } else {
+    unavailableData.push("Allergen metadata is unavailable for this dish.");
+  }
+
+  const effectiveBudget = requested?.maxPrice ?? userProfile.budget;
+  if (typeof effectiveBudget === "number" && dish.price <= effectiveBudget) {
+    reasons.push(`Within your ₹${effectiveBudget} budget (₹${dish.price})`);
+  }
+
+  if (typeof dish.spiceLevel === "number") {
+    if (typeof requested?.minSpice === "number" && dish.spiceLevel >= requested.minSpice) {
+      reasons.push(
+        `Spice level ${dish.spiceLevel}/5 matches your requested minimum (${requested.minSpice}/5)`,
+      );
+    } else {
+      reasons.push(`Recorded spice level: ${dish.spiceLevel}/5`);
+    }
+  } else {
+    unavailableData.push("Spice level is not recorded for this dish.");
+  }
+
+  if (restaurant.isOpen === true) {
+    reasons.push(`Currently open at ${restaurant.name}`);
+  } else if (restaurant.isOpen === false) {
+    reasons.push(`${restaurant.name} is currently closed`);
+  }
+
+  if (
+    requested?.cuisine &&
+    restaurant.cuisine &&
+    restaurant.cuisine.toLowerCase().includes(requested.cuisine.toLowerCase())
+  ) {
+    reasons.push(`Serves ${restaurant.cuisine} cuisine`);
+  }
+
+  return { reasons, unavailableData };
+}

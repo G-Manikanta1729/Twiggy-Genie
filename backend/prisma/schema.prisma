@@ -30,6 +30,14 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum GroupOrderStatus {
+  OPEN
+  LOCKED
+  CHECKED_OUT
+  EXPIRED
+  CANCELLED
+}
+
 model User {
   id                 String              @id @default(cuid())
   name               String
@@ -47,6 +55,16 @@ model User {
   cart               Cart?
   orderConfirmations OrderConfirmation[]
   orders             Order[]
+  conversations      Conversation[]
+  organizedGroups    GroupOrder[]
+  achievements       UserAchievement[]
+  favoriteRestaurants UserFavoriteRestaurant[]
+  favoriteDishes      UserFavoriteDish[]
+  notifications       Notification[]
+  restaurantReviews   RestaurantReview[]
+  dishReviews         DishReview[]
+  followedRestaurants RestaurantFollow[]
+  preferenceFeedback  UserPreferenceFeedback[]
 
   @@map("users")
 }
@@ -85,6 +103,10 @@ model Restaurant {
   dishes      Dish[]
   carts       Cart[]
   orders      Order[]
+  groupOrders GroupOrder[]
+  favoritedBy UserFavoriteRestaurant[]
+  reviews     RestaurantReview[]
+  followers   RestaurantFollow[]
 
   @@index([city])
   @@index([cuisine])
@@ -104,8 +126,13 @@ model Dish {
   price        Int
   prepMinutes  Int        @map("prep_minutes")
   rating       Float
-  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant       @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   cartItems    CartItem[]
+  groupItems   GroupOrderItem[]
+  favoritedBy    UserFavoriteDish[]
+  reviews        DishReview[]
+  feedback       UserPreferenceFeedback[]
+  pollSelections GroupPollSelection[]
 
   @@index([restaurantId])
   @@index([vegType])
@@ -184,6 +211,7 @@ model Order {
   user               User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   restaurant         Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
   items              OrderItem[]
+  groupOrder         GroupOrder?
 
   @@index([userId, placedAt])
   @@map("orders")
@@ -201,4 +229,313 @@ model OrderItem {
 
   @@index([orderId])
   @@map("order_items")
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  title     String    @default("New Chat")
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([userId, updatedAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String       @map("conversation_id")
+  role           String
+  content        String
+  toolTraces     Json?        @map("tool_traces")
+  createdAt      DateTime     @default(now()) @map("created_at")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("messages")
+}
+
+model GroupOrder {
+  id           String             @id @default(cuid())
+  shareCode    String             @unique @map("share_code")
+  organizerId  String             @map("organizer_id")
+  restaurantId String             @map("restaurant_id")
+  status       GroupOrderStatus   @default(OPEN)
+  expiresAt    DateTime           @map("expires_at")
+  orderId      String?            @unique @map("order_id")
+  createdAt    DateTime           @default(now()) @map("created_at")
+  updatedAt    DateTime           @updatedAt @map("updated_at")
+  organizer    User               @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant         @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  order        Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  participants GroupParticipant[]
+  items        GroupOrderItem[]
+  poll         GroupPoll?
+
+  @@index([organizerId])
+  @@map("group_orders")
+}
+
+model GroupParticipant {
+  id               String           @id @default(cuid())
+  groupOrderId     String           @map("group_order_id")
+  userId           String?          @map("user_id")
+  displayName      String           @map("display_name")
+  participantToken String           @unique @map("participant_token")
+  isOrganizer      Boolean          @default(false) @map("is_organizer")
+  joinedAt         DateTime         @default(now()) @map("joined_at")
+  groupOrder       GroupOrder       @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  items            GroupOrderItem[]
+  pollVotes        GroupPollVote[]
+  pollStates       GroupPollParticipantState[]
+  pollSelections   GroupPollSelection[]
+
+  @@index([groupOrderId])
+  @@index([userId])
+  @@map("group_participants")
+}
+
+model GroupOrderItem {
+  id            String           @id @default(cuid())
+  groupOrderId  String           @map("group_order_id")
+  participantId String           @map("participant_id")
+  dishId        String           @map("dish_id")
+  quantity      Int
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+  groupOrder    GroupOrder       @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  participant   GroupParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  dish          Dish             @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([groupOrderId, participantId, dishId])
+  @@index([groupOrderId])
+  @@map("group_order_items")
+}
+
+model UserAchievement {
+  id             String   @id @default(cuid())
+  userId         String   @map("user_id")
+  achievementKey String   @map("achievement_key")
+  unlockedAt     DateTime @default(now()) @map("unlocked_at")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementKey])
+  @@index([userId])
+  @@map("user_achievements")
+}
+
+enum GroupPollStatus {
+  OPEN
+  CLOSED
+  FINALIZED
+}
+
+model GroupPoll {
+  id                   String                      @id @default(cuid())
+  groupOrderId         String                      @unique @map("group_order_id")
+  title                String                      @default("What should we eat?")
+  status               GroupPollStatus             @default(OPEN)
+  winningOptionId      String?                     @map("winning_option_id")
+  selectedRestaurantId String?                     @map("selected_restaurant_id")
+  selectedCuisine      String?                     @map("selected_cuisine")
+  analysisSummary      Json?                       @map("analysis_summary")
+  finalizedByName      String?                     @map("finalized_by_name")
+  finalizedAt          DateTime?                   @map("finalized_at")
+  createdAt            DateTime                    @default(now()) @map("created_at")
+  updatedAt            DateTime                    @updatedAt @map("updated_at")
+  groupOrder           GroupOrder                  @relation(fields: [groupOrderId], references: [id], onDelete: Cascade)
+  options              GroupPollOption[]
+  votes                GroupPollVote[]
+  participantStates    GroupPollParticipantState[]
+  selections           GroupPollSelection[]
+
+  @@map("group_polls")
+}
+
+model GroupPollParticipantState {
+  id                   String           @id @default(cuid())
+  pollId               String           @map("poll_id")
+  participantId        String           @map("participant_id")
+  preferredCuisines    String[]         @default([]) @map("preferred_cuisines")
+  preferredDiet        DietType?        @map("preferred_diet")
+  preferredBudget      Int?             @map("preferred_budget")
+  preferredSpice       Int?             @map("preferred_spice")
+  additionalNotes      String?          @map("additional_notes")
+  preferencesStep      Int              @default(1) @map("preferences_step")
+  preferencesCompleted Boolean          @default(false) @map("preferences_completed")
+  selectionsCompleted  Boolean          @default(false) @map("selections_completed")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+  poll                 GroupPoll        @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  participant          GroupParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, participantId])
+  @@index([pollId])
+  @@map("group_poll_participant_states")
+}
+
+model GroupPollSelection {
+  id                String           @id @default(cuid())
+  pollId            String           @map("poll_id")
+  participantId     String           @map("participant_id")
+  dishId            String           @map("dish_id")
+  quantity          Int              @default(1)
+  isRecommendation  Boolean          @default(false) @map("is_recommendation")
+  organizerApproved Boolean          @default(false) @map("organizer_approved")
+  addedToCart       Boolean          @default(false) @map("added_to_cart")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+  poll              GroupPoll        @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  participant       GroupParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  dish              Dish             @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, participantId, dishId, isRecommendation])
+  @@index([pollId])
+  @@map("group_poll_selections")
+}
+
+model GroupPollOption {
+  id           String          @id @default(cuid())
+  pollId       String          @map("poll_id")
+  label        String
+  cuisine      String?
+  restaurantId String?         @map("restaurant_id")
+  dietFocus    DietType?       @map("diet_focus")
+  maxBudget    Int?            @map("max_budget")
+  spiceLevel   Int?            @map("spice_level")
+  poll         GroupPoll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes        GroupPollVote[]
+
+  @@index([pollId])
+  @@map("group_poll_options")
+}
+
+model GroupPollVote {
+  id               String           @id @default(cuid())
+  pollId           String           @map("poll_id")
+  optionId         String           @map("option_id")
+  participantId    String           @map("participant_id")
+  preferredCuisine String?          @map("preferred_cuisine")
+  preferredDiet    DietType?        @map("preferred_diet")
+  preferredBudget  Int?             @map("preferred_budget")
+  preferredSpice   Int?             @map("preferred_spice")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+  poll             GroupPoll        @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option           GroupPollOption  @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  participant      GroupParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, participantId])
+  @@index([pollId])
+  @@map("group_poll_votes")
+}
+
+model UserFavoriteRestaurant {
+  id           String     @id @default(cuid())
+  userId       String     @map("user_id")
+  restaurantId String     @map("restaurant_id")
+  createdAt    DateTime   @default(now()) @map("created_at")
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, restaurantId])
+  @@index([userId, createdAt])
+  @@map("user_favorite_restaurants")
+}
+
+model UserFavoriteDish {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  dishId    String   @map("dish_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish      Dish     @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dishId])
+  @@index([userId, createdAt])
+  @@map("user_favorite_dishes")
+}
+
+model Notification {
+  id           String   @id @default(cuid())
+  userId       String   @map("user_id")
+  type         String
+  title        String
+  message      String
+  orderId      String?  @map("order_id")
+  restaurantId String?  @map("restaurant_id")
+  dedupeKey    String   @map("dedupe_key")
+  isRead       Boolean  @default(false) @map("is_read")
+  createdAt    DateTime @default(now()) @map("created_at")
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model RestaurantReview {
+  id           String     @id @default(cuid())
+  userId       String     @map("user_id")
+  restaurantId String     @map("restaurant_id")
+  orderId      String     @map("order_id")
+  rating       Int
+  comment      String
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, orderId])
+  @@index([restaurantId, createdAt])
+  @@map("restaurant_reviews")
+}
+
+model DishReview {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  dishId    String   @map("dish_id")
+  orderId   String   @map("order_id")
+  rating    Int
+  comment   String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish      Dish     @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, orderId, dishId])
+  @@index([dishId, createdAt])
+  @@map("dish_reviews")
+}
+
+model RestaurantFollow {
+  id            String     @id @default(cuid())
+  userId        String     @map("user_id")
+  restaurantId  String     @map("restaurant_id")
+  lastKnownOpen Boolean    @map("last_known_open")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, restaurantId])
+  @@index([userId])
+  @@map("restaurant_follows")
+}
+
+model UserPreferenceFeedback {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  dishId    String   @map("dish_id")
+  liked     Boolean
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dish      Dish     @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dishId])
+  @@index([userId])
+  @@map("user_preference_feedback")
 }

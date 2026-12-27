@@ -1,0 +1,264 @@
+{
+  "generatedAt": "2026-12-25T08:55:57.720Z",
+  "voice": "en-US-AriaNeural",
+  "rate": "+4%",
+  "features": [
+    {
+      "id": "restaurant-discovery",
+      "title": "Restaurant Discovery & Smart Filtering",
+      "finalVideoPath": "/videos/final/restaurant-discovery.mp4",
+      "audioPath": "/audio/features/restaurant-discovery.mp3",
+      "durationSec": 40.45,
+      "audioDurationSec": 40.49,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 3270,
+      "supplementalClips": [
+        "restaurant-discovery-part2.mp4"
+      ]
+    },
+    {
+      "id": "restaurant-map",
+      "title": "Interactive Restaurant Map",
+      "finalVideoPath": "/videos/final/restaurant-map.mp4",
+      "audioPath": "/audio/features/restaurant-map.mp3",
+      "durationSec": 37.26,
+      "audioDurationSec": 37.3,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1678,
+      "supplementalClips": [
+        "restaurant-map-intro.mp4",
+        "restaurant-map-part2.mp4"
+      ]
+    },
+    {
+      "id": "restaurant-details",
+      "title": "Menu Exploration & Allergen Transparency",
+      "finalVideoPath": "/videos/final/restaurant-details.mp4",
+      "audioPath": "/audio/features/restaurant-details.mp3",
+      "durationSec": 44.74,
+      "audioDurationSec": 44.77,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 3640,
+      "supplementalClips": [
+        "restaurant-details-part2.mp4"
+      ]
+    },
+    {
+      "id": "cart-ordering",
+      "title": "Smart Cart & Order Preview",
+      "finalVideoPath": "/videos/final/cart-ordering.mp4",
+      "audioPath": "/audio/features/cart-ordering.mp3",
+      "durationSec": 41.26,
+      "audioDurationSec": 41.3,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 2072,
+      "supplementalClips": [
+        "cart-ordering-part2.mp4"
+      ]
+    },
+    {
+      "id": "order-tracking",
+      "title": "Live Order Tracking & Reorder",
+      "finalVideoPath": "/videos/final/order-tracking.mp4",
+      "audioPath": "/audio/features/order-tracking.mp3",
+      "durationSec": 37.18,
+      "audioDurationSec": 37.22,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 957,
+      "supplementalClips": [
+        "order-tracking-part2.mp4"
+      ]
+    },
+    {
+      "id": "favorites",
+      "title": "Favorites & Availability Alerts",
+      "finalVideoPath": "/videos/final/favorites.mp4",
+      "audioPath": "/audio/features/favorites.mp3",
+      "durationSec": 32.86,
+      "audioDurationSec": 32.91,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1455,
+      "supplementalClips": [
+        "favorites-part2.mp4"
+      ]
+    },
+    {
+      "id": "notifications",
+      "title": "Smart Notifications Center",
+      "finalVideoPath": "/videos/final/notifications.mp4",
+      "audioPath": "/audio/features/notifications.mp3",
+      "durationSec": 34.81,
+      "audioDurationSec": 34.85,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1201,
+      "supplementalClips": [
+        "notifications-part1.mp4",
+        "notifications-part2.mp4"
+      ]
+    },
+    {
+      "id": "sprout-ai",
+      "title": "Sprout AI Dining Companion",
+      "finalVideoPath": "/videos/final/sprout-ai.mp4",
+      "audioPath": "/audio/features/sprout-ai.mp3",
+      "durationSec": 41.89,
+      "audioDurationSec": 41.93,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1565,
+      "supplementalClips": [
+        "sprout-ai-part2.mp4"
+      ]
+    },
+    {
+      "id": "smart-dining-hub",
+      "title": "Smart Dining Hub",
+      "finalVideoPath": "/videos/final/smart-dining-hub.mp4",
+      "audioPath": "/audio/features/smart-dining-hub.mp3",
+      "durationSec": 48.7,
+      "audioDurationSec": 48.74,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1722,
+      "supplementalClips": [
+        "smart-dining-hub-meal-actions.mp4",
+        "smart-dining-hub-part2.mp4"
+      ]
+    },
+    {
+      "id": "group-dining",
+      "title": "Group Dining & Shared Cart",
+      "finalVideoPath": "/videos/final/group-dining.mp4",
+      "audioPath": "/audio/features/group-dining.mp3",
+      "durationSec": 42.73,
+      "audioDurationSec": 42.76,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 2380,
+      "supplementalClips": [
+        "group-dining-guest.mp4",
+        "group-dining-preview.mp4"
+      ]
+    },
+    {
+      "id": "guided-group-poll",
+      "title": "Guided Group Dining Poll & Compatibility",
+      "finalVideoPath": "/videos/final/guided-group-poll.mp4",
+      "audioPath": "/audio/features/guided-group-poll.mp3",
+      "durationSec": 47.38,
+      "audioDurationSec": 47.41,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 2119,
+      "supplementalClips": [
+        "guided-group-poll-stages.mp4"
+      ]
+    },
+    {
+      "id": "profile-preferences",
+      "title": "Dietary Profile, Allergens & Addresses",
+      "finalVideoPath": "/videos/final/profile-preferences.mp4",
+      "audioPath": "/audio/features/profile-preferences.mp3",
+      "durationSec": 39.51,
+      "audioDurationSec": 39.55,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1303,
+      "supplementalClips": [
+        "profile-preferences-part2.mp4"
+      ]
+    },
+    {
+      "id": "food-passport",
+      "title": "Food Passport & Achievements",
+      "finalVideoPath": "/videos/final/food-passport.mp4",
+      "audioPath": "/audio/features/food-passport.mp3",
+      "durationSec": 33.22,
+      "audioDurationSec": 33.25,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 1558,
+      "supplementalClips": [
+        "food-passport-part2.mp4"
+      ]
+    },
+    {
+      "id": "savings-analytics",
+      "title": "Dining Savings & Spend Analytics",
+      "finalVideoPath": "/videos/final/savings-analytics.mp4",
+      "audioPath": "/audio/features/savings-analytics.mp3",
+      "durationSec": 33.1,
+      "audioDurationSec": 33.15,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 915,
+      "supplementalClips": [
+        "savings-analytics-part2.mp4"
+      ]
+    },
+    {
+      "id": "smart-dish-compare",
+      "title": "Smart Dish Compare",
+      "finalVideoPath": "/videos/final/smart-dish-compare.mp4",
+      "audioPath": "/audio/features/smart-dish-compare.mp3",
+      "durationSec": 68.36,
+      "audioDurationSec": 68.39,
+      "resolution": "1280x720",
+      "fps": 30,
+      "videoCodec": "h264 (High) (avc1 / 0x31637661)",
+      "pixelFormat": "yuv420p",
+      "audioCodec": "aac (LC) (mp4a / 0x6134706D)",
+      "sizeKb": 4335,
+      "supplementalClips": []
+    }
+  ]
+}

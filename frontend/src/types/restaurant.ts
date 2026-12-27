@@ -51,6 +51,22 @@ export interface DishSafety {
   reasons: string[];
 }
 
+export interface DishTransparency {
+  recordedAllergens: string[];
+  ingredientInfoStatus: "unavailable";
+  allergenInfoStatus: "recorded" | "none_recorded" | "unavailable";
+  dietCompatible: boolean;
+  allergenSafe: boolean;
+  matchedAllergens: string[];
+  exclusionReasons: string[];
+  summary: string;
+}
+
+export interface RecommendationExplanation {
+  reasons: string[];
+  unavailableData: string[];
+}
+
 export interface MenuDish {
   id: string;
   restaurantId: string;
@@ -64,6 +80,8 @@ export interface MenuDish {
   rating: number;
   eta: EtaEstimate;
   safety: DishSafety;
+  transparency?: DishTransparency;
+  whyRecommended?: RecommendationExplanation;
 }
 
 export interface RestaurantMenuResponse {

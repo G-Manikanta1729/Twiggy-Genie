@@ -2,6 +2,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  List,
+  Map as MapIcon,
   MapPin,
   Search,
   ShieldCheck,
@@ -10,11 +12,14 @@ import {
   Store,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Alert } from "../components/Alert";
+import { RestaurantMap } from "../components/RestaurantMap";
+import { SmartImage } from "../components/SmartImage";
 import { useAuth } from "../context/useAuth";
 import { ApiError, restaurantApi } from "../lib/api";
 import type { RestaurantCard } from "../types/restaurant";
+import { resolveRestaurantImage } from "../utils/imageResolver";
 
 const FALLBACK_CITIES = [
   "Bengaluru",
@@ -38,6 +43,9 @@ function PriceBand({ band }: { band: number }) {
 
 export function RestaurantsPage() {
   const { user } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const viewMode = searchParams.get("view") === "map" ? "map" : "list";
+  const isGroupStartMode = searchParams.get("group") === "start";
 
   const [cities, setCities] = useState<string[]>(FALLBACK_CITIES);
   const [cuisines, setCuisines] = useState<string[]>([]);
@@ -257,6 +265,32 @@ export function RestaurantsPage() {
           </div>
 
           <div className="flex items-center gap-3 text-ink-500">
+            <div className="inline-flex rounded-xl border border-surface-border bg-white p-0.5">
+              <button
+                type="button"
+                onClick={() => setSearchParams({})}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  viewMode === "list"
+                    ? "bg-sprout-600 text-white"
+                    : "text-ink-600 hover:text-ink-950"
+                }`}
+              >
+                <List className="h-3.5 w-3.5" />
+                List
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchParams({ view: "map" })}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                  viewMode === "map"
+                    ? "bg-sprout-600 text-white"
+                    : "text-ink-600 hover:text-ink-950"
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                Map
+              </button>
+            </div>
             <span>
               {loading
                 ? "Searching kitchens..."
@@ -274,6 +308,16 @@ export function RestaurantsPage() {
           </div>
         </div>
       </section>
+
+      {isGroupStartMode && (
+        <div className="mt-5 rounded-2xl border border-sprout-300 bg-sprout-50/80 px-4 py-3 text-xs text-sprout-900">
+          <strong className="font-bold">Group Dining:</strong> Select any open
+          restaurant below and click{" "}
+          <span className="font-semibold">&quot;Start Group Order&quot;</span> on
+          its menu page to generate an invitation link and dining poll for
+          friends.
+        </div>
+      )}
 
       {error && (
         <div className="mt-6">
@@ -308,51 +352,69 @@ export function RestaurantsPage() {
             Reset all filters
           </button>
         </div>
+      ) : viewMode === "map" ? (
+        <div className="mt-6">
+          <RestaurantMap restaurants={items} />
+        </div>
       ) : (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((r) => (
-            <Link
-              key={r.id}
-              to={`/restaurants/${encodeURIComponent(r.id)}`}
-              className={`group flex flex-col justify-between rounded-3xl border bg-white p-5 shadow-card transition hover:-translate-y-0.5 hover:border-sprout-300 hover:shadow-elevated ${
-                r.isOpen ? "border-surface-border" : "border-slate-200 opacity-85"
-              }`}
-            >
-              <div>
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="text-[11px] font-semibold tracking-wide text-ink-400 uppercase">
-                      {r.cuisine} · {r.city}
+          {items.map((r) => {
+            const img = resolveRestaurantImage(r.id, r.name, r.cuisine);
+            return (
+              <Link
+                key={r.id}
+                to={`/restaurants/${encodeURIComponent(r.id)}`}
+                className={`group flex flex-col justify-between overflow-hidden rounded-3xl border bg-white shadow-card transition hover:-translate-y-0.5 hover:border-sprout-300 hover:shadow-elevated ${
+                  r.isOpen ? "border-surface-border" : "border-slate-200 opacity-85"
+                }`}
+              >
+                <div>
+                  <div className="relative">
+                    <SmartImage
+                      src={img.src}
+                      fallbackSrc={img.fallbackSrc}
+                      alt={img.alt}
+                      hoverZoom
+                      className="aspect-[16/10] w-full"
+                    />
+                    <span
+                      className={`absolute top-3 right-3 rounded-full px-2.5 py-0.5 text-[11px] font-semibold shadow-xs backdrop-blur-sm ${
+                        r.isOpen
+                          ? "bg-white/90 text-sprout-700 ring-1 ring-sprout-200"
+                          : "bg-white/90 text-rose-700 ring-1 ring-rose-200"
+                      }`}
+                    >
+                      {r.isOpen ? "Open" : "Closed"}
                     </span>
-                    <h2 className="mt-0.5 font-display text-lg font-bold text-ink-950 transition group-hover:text-sprout-700">
-                      {r.name}
-                    </h2>
                   </div>
-                  <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
-                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                    {r.rating.toFixed(1)}
-                  </span>
+
+                  <div className="p-5 pb-0">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="text-[11px] font-semibold tracking-wide text-ink-400 uppercase">
+                          {r.cuisine} · {r.city}
+                        </span>
+                        <h2 className="mt-0.5 font-display text-lg font-bold text-ink-950 transition group-hover:text-sprout-700">
+                          {r.name}
+                        </h2>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800">
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                        {r.rating.toFixed(1)}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-surface-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-700">
+                        <Clock className="h-3 w-3 text-ink-400" />
+                        {r.eta.etaMinutes} min
+                      </span>
+                      <PriceBand band={r.priceBand} />
+                    </div>
+                  </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      r.isOpen
-                        ? "bg-sprout-50 text-sprout-700 ring-1 ring-sprout-200"
-                        : "bg-rose-50 text-rose-700 ring-1 ring-rose-200"
-                    }`}
-                  >
-                    {r.isOpen ? "Open" : "Closed"}
-                  </span>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-surface-canvas px-2.5 py-0.5 text-[11px] font-medium text-ink-700">
-                    <Clock className="h-3 w-3 text-ink-400" />
-                    {r.eta.etaMinutes} min
-                  </span>
-                  <PriceBand band={r.priceBand} />
-                </div>
-              </div>
-
-              <div className="mt-5 flex items-center justify-between border-t border-surface-border pt-3 text-xs">
+              <div className="mt-5 flex items-center justify-between border-t border-surface-border px-5 pt-3 pb-5 text-xs">
                 <span className="font-medium text-ink-700">
                   {user && respectProfile
                     ? `${r.safeDishesCount}/${r.totalDishes} dishes match profile`
@@ -363,7 +425,8 @@ export function RestaurantsPage() {
                 </span>
               </div>
             </Link>
-          ))}
+            );
+          })}
         </div>
       )}
 

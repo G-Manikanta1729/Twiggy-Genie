@@ -1,14 +1,20 @@
 import {
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   MapPin,
+  PackageCheck,
   ShieldCheck,
   Sparkles,
+  UserRound,
+  Users,
   UtensilsCrossed,
   Wallet,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ContextualRecommendations } from "../components/ContextualRecommendations";
 import { DietaryDemoSection } from "../components/DietaryDemoSection";
+import { FeatureExperienceCenter } from "../components/FeatureExperienceCenter";
 import { TwiggyLogoMark } from "../components/SproutMark";
 import { useAuth } from "../context/useAuth";
 import { DIET_OPTIONS } from "../types/auth";
@@ -19,7 +25,143 @@ export function HomePage() {
     DIET_OPTIONS.find((item) => item.value === user?.diet)?.label ?? user?.diet;
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:py-16">
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:py-12">
+      {/* Personal Dining Dashboard */}
+      <section
+        aria-label="Personal dining dashboard"
+        className="mb-10 rounded-3xl border border-surface-border bg-white/95 p-5 shadow-card sm:p-7"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="font-display text-2xl font-extrabold tracking-tight text-ink-950 sm:text-3xl">
+              {user
+                ? `Welcome back, ${user.name}!`
+                : "Welcome to Twiggy Genie!"}
+            </h2>
+            <p className="mt-1 text-sm text-ink-500">
+              Your dining experience, all in one place.
+            </p>
+          </div>
+
+          {user ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="rounded-full border border-sprout-200 bg-sprout-50 px-3 py-1 font-semibold text-sprout-800">
+                {dietLabel}
+              </span>
+              <span className="rounded-full border border-surface-border bg-surface-canvas px-3 py-1 font-semibold text-ink-700">
+                {user.city}
+              </span>
+              <span className="rounded-full border border-surface-border bg-surface-canvas px-3 py-1 font-semibold text-ink-700">
+                ₹{user.budget.toLocaleString("en-IN")} budget
+              </span>
+              <Link
+                to="/profile"
+                className="font-semibold text-sprout-700 hover:underline"
+              >
+                Manage Profile
+              </Link>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Link
+                to="/login"
+                className="rounded-xl border border-surface-border bg-white px-4 py-2 text-xs font-semibold text-ink-800 transition hover:border-sprout-300"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/register"
+                className="rounded-xl bg-sprout-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-sprout-700"
+              >
+                Create Account
+              </Link>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Link
+            to="/orders"
+            className="group flex h-full flex-col justify-between rounded-2xl border border-surface-border bg-surface-canvas/70 p-4 transition hover:-translate-y-0.5 hover:border-sprout-300 hover:bg-white hover:shadow-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sprout-600"
+          >
+            <div>
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sprout-100 text-sprout-700">
+                <PackageCheck className="h-5 w-5" />
+              </span>
+              <h3 className="mt-3 font-display text-base font-bold text-ink-950 group-hover:text-sprout-700">
+                My Orders
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                Track your orders and view order history.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-sprout-700">
+              Open Orders <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/passport"
+            className="group flex h-full flex-col justify-between rounded-2xl border border-surface-border bg-surface-canvas/70 p-4 transition hover:-translate-y-0.5 hover:border-sprout-300 hover:bg-white hover:shadow-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sprout-600"
+          >
+            <div>
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-sky-dome-50 text-sky-dome-600">
+                <BookOpen className="h-5 w-5" />
+              </span>
+              <h3 className="mt-3 font-display text-base font-bold text-ink-950 group-hover:text-sprout-700">
+                Food Passport
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                Explore your dining journey and achievements.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-sprout-700">
+              View Passport <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/restaurants?group=start"
+            className="group flex h-full flex-col justify-between rounded-2xl border border-surface-border bg-surface-canvas/70 p-4 transition hover:-translate-y-0.5 hover:border-sprout-300 hover:bg-white hover:shadow-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sprout-600"
+          >
+            <div>
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+                <Users className="h-5 w-5" />
+              </span>
+              <h3 className="mt-3 font-display text-base font-bold text-ink-950 group-hover:text-sprout-700">
+                Group Dining
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                Order together and discover food with friends.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-sprout-700">
+              Pick Restaurant <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          <Link
+            to="/profile"
+            className="group flex h-full flex-col justify-between rounded-2xl border border-surface-border bg-surface-canvas/70 p-4 transition hover:-translate-y-0.5 hover:border-sprout-300 hover:bg-white hover:shadow-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sprout-600"
+          >
+            <div>
+              <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                <UserRound className="h-5 w-5" />
+              </span>
+              <h3 className="mt-3 font-display text-base font-bold text-ink-950 group-hover:text-sprout-700">
+                My Account
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-500">
+                Manage your profile, preferences and delivery details.
+              </p>
+            </div>
+            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-sprout-700">
+              Account Settings <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+        </div>
+      </section>
+
       {/* Hero Section */}
       <section className="grid items-center gap-10 lg:grid-cols-12">
         <div className="space-y-6 lg:col-span-7">
@@ -190,6 +332,12 @@ export function HomePage() {
 
       {/* Innovative Feature: "One Dish. Different Needs." */}
       <DietaryDemoSection />
+
+      {/* Feature Experience Center: Real Browser Demos */}
+      <FeatureExperienceCenter />
+
+      {/* Bonus 4: Time & Weather-Aware Safe Picks */}
+      <ContextualRecommendations />
 
       {/* Signed-in Active Guardrail Summary */}
       {user && (

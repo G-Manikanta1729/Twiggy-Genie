@@ -1,8 +1,9 @@
-import { env } from "./config/env";
+import { env, validateAiProviderStartupConfig } from "./config/env";
 import { app } from "./app";
 import { prisma } from "./lib/prisma";
 
 const server = app.listen(env.PORT, () => {
+  validateAiProviderStartupConfig();
   console.log(
     `Twiggy Genie API running on http://localhost:${env.PORT} (${env.NODE_ENV})`,
   );

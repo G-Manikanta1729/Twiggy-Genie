@@ -12,8 +12,9 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/useAuth";
 import { useCart } from "../context/useCart";
-import { ApiError, orderApi } from "../lib/api";
+import { ApiError, authApi, orderApi } from "../lib/api";
 import type { OrderPreview } from "../types/cart";
 import { Alert } from "./Alert";
 
@@ -27,6 +28,7 @@ export function CartDrawer() {
     clearCart,
     refreshCart,
   } = useCart();
+  const { user, addresses, refreshProfile } = useAuth();
   const navigate = useNavigate();
 
   const [busyDishId, setBusyDishId] = useState<string | null>(null);
@@ -34,7 +36,19 @@ export function CartDrawer() {
   const [previewing, setPreviewing] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [highValueChecked, setHighValueChecked] = useState(false);
+  const [selectedAddressId, setSelectedAddressId] = useState<string>("");
+  const [showNewAddr, setShowNewAddr] = useState(false);
+  const [newAddrLabel, setNewAddrLabel] = useState("Home");
+  const [newAddrLine1, setNewAddrLine1] = useState("");
+  const [newAddrCity, setNewAddrCity] = useState(user?.city ?? "Bengaluru");
+  const [savingAddr, setSavingAddr] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const activeAddressId =
+    selectedAddressId ||
+    addresses.find((a) => a.isDefault)?.id ||
+    addresses[0]?.id ||
+    "";
 
   if (!isDrawerOpen) return null;
 
@@ -89,6 +103,7 @@ export function CartDrawer() {
     try {
       const res = await orderApi.place({
         confirmationId: preview.confirmationId,
+        addressId: activeAddressId || undefined,
         confirmHighValue: preview.requiresHighValueApproval
           ? highValueChecked
           : false,
@@ -257,6 +272,104 @@ export function CartDrawer() {
                   </span>
                 </label>
               )}
+
+              {/* Checkout Delivery Address Selector */}
+              <div className="rounded-2xl border border-surface-border bg-surface-canvas p-3.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-ink-950">
+                    Delivery Address
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowNewAddr((v) => !v)}
+                    className="font-semibold text-sprout-700 hover:underline"
+                  >
+                    {showNewAddr ? "Cancel" : "+ Add Address"}
+                  </button>
+                </div>
+
+                {addresses.length > 0 ? (
+                  <select
+                    value={activeAddressId}
+                    onChange={(e) => setSelectedAddressId(e.target.value)}
+                    aria-label="Select delivery address"
+                    className="mt-2 w-full rounded-xl border border-surface-border bg-white px-3 py-2 text-xs font-medium text-ink-900"
+                  >
+                    {addresses.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label}: {a.line1} ({a.city})
+                        {a.isDefault ? " · Default" : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p className="mt-1 text-ink-500">
+                    No saved address yet. Add one below or manage in Profile.
+                  </p>
+                )}
+
+                {showNewAddr && (
+                  <div className="mt-2.5 space-y-2 border-t border-surface-border pt-2.5">
+                    <div className="grid grid-cols-3 gap-2">
+                      <select
+                        value={newAddrLabel}
+                        onChange={(e) => setNewAddrLabel(e.target.value)}
+                        aria-label="Address label"
+                        className="rounded-lg border border-surface-border bg-white px-2 py-1.5"
+                      >
+                        <option value="Home">Home</option>
+                        <option value="Work">Work</option>
+                        <option value="Other">Other</option>
+                      </select>
+                      <input
+                        type="text"
+                        value={newAddrCity}
+                        onChange={(e) => setNewAddrCity(e.target.value)}
+                        placeholder="City"
+                        className="col-span-2 rounded-lg border border-surface-border bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={newAddrLine1}
+                      onChange={(e) => setNewAddrLine1(e.target.value)}
+                      placeholder="Street / Flat / Building"
+                      className="w-full rounded-lg border border-surface-border bg-white px-2.5 py-1.5"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingAddr || !newAddrLine1.trim()}
+                      onClick={async () => {
+                        setSavingAddr(true);
+                        setError(null);
+                        try {
+                          const created = await authApi.createAddress({
+                            label: newAddrLabel,
+                            line1: newAddrLine1.trim(),
+                            city: newAddrCity.trim() || "Bengaluru",
+                            isDefault: addresses.length === 0,
+                          });
+                          await refreshProfile();
+                          setSelectedAddressId(created.address.id);
+                          setNewAddrLine1("");
+                          setShowNewAddr(false);
+                        } catch (err) {
+                          setError(
+                            err instanceof ApiError
+                              ? err.message
+                              : "Could not save address.",
+                          );
+                        } finally {
+                          setSavingAddr(false);
+                        }
+                      }}
+                      className="w-full rounded-lg bg-sprout-600 px-3 py-1.5 font-semibold text-white hover:bg-sprout-700 disabled:opacity-50"
+                    >
+                      {savingAddr ? "Saving..." : "Save & Use Address"}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           ) : (
             /* Live Cart Items */

@@ -11,7 +11,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Alert } from "../components/Alert";
 import {
@@ -20,7 +20,12 @@ import {
   DietSelector,
 } from "../components/PreferenceSelectors";
 import { useAuth } from "../context/useAuth";
-import { ApiError, authApi } from "../lib/api";
+import {
+  ApiError,
+  authApi,
+  preferencesApi,
+  type LearnedPreferencesResponse,
+} from "../lib/api";
 import { DIET_OPTIONS, type Address, type DietType, type User } from "../types/auth";
 
 interface AddressFormState {
@@ -237,6 +242,22 @@ export function ProfilePage() {
   );
   const [savingAddress, setSavingAddress] = useState(false);
   const [busyAddressId, setBusyAddressId] = useState<string | null>(null);
+  const [learnedPrefs, setLearnedPrefs] =
+    useState<LearnedPreferencesResponse | null>(null);
+  const [resettingLearned, setResettingLearned] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    preferencesApi
+      .getLearned()
+      .then((res) => {
+        if (!cancelled) setLearnedPrefs(res.learned);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [addressFeedback, setAddressFeedback] = useState<{
     variant: "success" | "error";
     message: string;
@@ -684,6 +705,68 @@ export function ProfilePage() {
           )}
         </section>
       </div>
+
+      {/* Learned Food Preferences (Transparent & Separate from Explicit Guardrails) */}
+      {learnedPrefs && (
+        <section className="rounded-3xl border border-surface-border bg-white p-6 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-ink-950">
+                Learned Food Preferences
+              </h2>
+              <p className="text-xs text-ink-500">
+                {learnedPrefs.explicitGuardrails.note}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={resettingLearned}
+              onClick={async () => {
+                setResettingLearned(true);
+                try {
+                  await preferencesApi.resetLearned();
+                  const refreshed = await preferencesApi.getLearned();
+                  setLearnedPrefs(refreshed.learned);
+                } finally {
+                  setResettingLearned(false);
+                }
+              }}
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+            >
+              {resettingLearned ? "Resetting..." : "Reset Learned Feedback"}
+            </button>
+          </div>
+
+          <div className="mt-4 grid gap-4 text-xs sm:grid-cols-3">
+            <div className="rounded-2xl border border-surface-border bg-surface-canvas p-4">
+              <p className="font-bold text-ink-950">Inferred Cuisines</p>
+              <p className="mt-1 text-ink-600">
+                {learnedPrefs.inferredFavoriteCuisines.length > 0
+                  ? learnedPrefs.inferredFavoriteCuisines
+                      .map((c) => c.cuisine)
+                      .join(", ")
+                  : "Not enough history yet"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-surface-border bg-surface-canvas p-4">
+              <p className="font-bold text-ink-950">Liked Dishes</p>
+              <p className="mt-1 text-ink-600">
+                {learnedPrefs.likedDishes.length > 0
+                  ? learnedPrefs.likedDishes.map((d) => d.dishName).join(", ")
+                  : "No explicit likes recorded"}
+              </p>
+            </div>
+            <div className="rounded-2xl border border-surface-border bg-surface-canvas p-4">
+              <p className="font-bold text-ink-950">Inferred Spice Avg</p>
+              <p className="mt-1 text-ink-600">
+                {learnedPrefs.inferredSpicePreference !== null
+                  ? `${learnedPrefs.inferredSpicePreference}/5`
+                  : "Unavailable"}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

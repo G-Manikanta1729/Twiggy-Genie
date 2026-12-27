@@ -1,0 +1,16 @@
+{
+  "name": "twiggy-genie-feature-recording",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Isolated Playwright + FFmpeg screen recording tooling for Twiggy Genie Feature Experience Center",
+  "scripts": {
+    "record": "node record-features.mjs",
+    "record:dish-compare": "node produce-smart-dish-compare.mjs"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "msedge-tts": "^2.1.1",
+    "playwright-core": "^1.51.1"
+  }
+}
