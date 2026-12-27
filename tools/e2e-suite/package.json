@@ -1,0 +1,20 @@
+{
+  "name": "twiggy-genie-e2e-suite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Playwright + TypeScript Production E2E, API, and MCP Verification Suite for Twiggy Genie",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:readonly": "playwright test --project=readonly-desktop --project=readonly-mobile --project=api-readonly",
+    "test:write": "node -e \"process.env.RUN_PROD_WRITE='true'; const cp=require('node:child_process'); process.exit(cp.spawnSync('npx',['playwright','test','--project=write-e2e','--project=mcp'],{stdio:'inherit',shell:true,env:process.env}).status??1)\"",
+    "test:mcp": "node -e \"process.env.RUN_PROD_WRITE='true'; const cp=require('node:child_process'); process.exit(cp.spawnSync('npx',['playwright','test','--project=mcp'],{stdio:'inherit',shell:true,env:process.env}).status??1)\"",
+    "test:all": "node -e \"process.env.RUN_PROD_WRITE='true'; const cp=require('node:child_process'); process.exit(cp.spawnSync('npx',['playwright','test'],{stdio:'inherit',shell:true,env:process.env}).status??1)\"",
+    "scan": "node scripts/scan-artifacts.mjs",
+    "report": "playwright show-report playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.51.1",
+    "@types/node": "^22.13.0",
+    "typescript": "^5.7.3"
+  }
+}
