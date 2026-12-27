@@ -27,12 +27,42 @@ export interface WeatherInfo {
   condition: WeatherCondition;
   label: string;
   source: "open-meteo";
+  locationSource: "address_coordinates" | "city_fallback";
 }
 
 const weatherCache = new Map<
   string,
   { expiresAt: number; data: WeatherInfo | null }
 >();
+
+export function resetWeatherCacheForTests(): void {
+  weatherCache.clear();
+}
+
+export function buildWeatherInsight(
+  weather: WeatherInfo,
+  period: TimePeriod,
+): string {
+  const periodWord =
+    period === "morning"
+      ? "morning"
+      : period === "afternoon"
+        ? "afternoon"
+        : period === "evening"
+          ? "evening"
+          : "night";
+
+  switch (weather.condition) {
+    case "rainy":
+      return `Rainy ${periodWord} — warm snacks & comforting picks recommended.`;
+    case "hot":
+      return `Warm ${periodWord} — light & refreshing options recommended.`;
+    case "cold":
+      return `Cool ${periodWord} — warm meals & comforting dishes recommended.`;
+    default:
+      return `Pleasant ${periodWord} — balanced meal & snack suggestions.`;
+  }
+}
 
 export function getTimePeriod(hourOverride?: number): {
   hour: number;
@@ -89,22 +119,38 @@ function classifyWeather(tempC: number, code: number): {
 
 export async function fetchCityWeather(
   city: string,
-  options: { forceFail?: boolean } = {},
+  options: {
+    forceFail?: boolean;
+    coordsOverride?: CityCoords | null;
+    fetchImpl?: typeof fetch;
+  } = {},
 ): Promise<WeatherInfo | null> {
   if (options.forceFail) return null;
 
   const normalized = normalizeCity(city);
-  const coords = CITY_COORDS[normalized];
+  const usingOverride = Boolean(
+    options.coordsOverride &&
+      Number.isFinite(options.coordsOverride.lat) &&
+      Number.isFinite(options.coordsOverride.lng),
+  );
+  const coords = usingOverride
+    ? options.coordsOverride!
+    : CITY_COORDS[normalized];
   if (!coords) return null;
 
-  const cached = weatherCache.get(normalized);
-  if (cached && cached.expiresAt > Date.now()) {
+  const cacheKey = usingOverride
+    ? `${normalized}:${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`
+    : normalized;
+  const cached = weatherCache.get(cacheKey);
+  if (!options.fetchImpl && cached && cached.expiresAt > Date.now()) {
     return cached.data;
   }
 
+  const doFetch = options.fetchImpl ?? fetch;
+
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lng}&current=temperature_2m,weather_code`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    const res = await doFetch(url, { signal: AbortSignal.timeout(2500) });
     if (!res.ok) return null;
 
     const json = (await res.json()) as {
@@ -124,12 +170,15 @@ export async function fetchCityWeather(
       condition: classified.condition,
       label: classified.label,
       source: "open-meteo",
+      locationSource: usingOverride ? "address_coordinates" : "city_fallback",
     };
 
-    weatherCache.set(normalized, {
-      expiresAt: Date.now() + 5 * 60 * 1000,
-      data: info,
-    });
+    if (!options.fetchImpl) {
+      weatherCache.set(cacheKey, {
+        expiresAt: Date.now() + 5 * 60 * 1000,
+        data: info,
+      });
+    }
     return info;
   } catch {
     return null;
@@ -142,6 +191,7 @@ export async function getContextualRecommendations(
     hour?: number;
     limit?: number;
     forceWeatherFail?: boolean;
+    fetchImpl?: typeof fetch;
   },
   user?: AuthenticatedUser,
 ) {
@@ -150,9 +200,32 @@ export async function getContextualRecommendations(
   const timeInfo = getTimePeriod(params.hour);
   const limit = Math.min(Math.max(params.limit ?? 6, 1), 12);
 
-  const weather = isKnownCity
-    ? await fetchCityWeather(targetCity, { forceFail: params.forceWeatherFail })
-    : null;
+  // Use authenticated user's default saved address coordinates when available for the target city
+  let addressCoords: CityCoords | null = null;
+  if (user && !params.forceWeatherFail) {
+    const defaultAddr = await prisma.address.findFirst({
+      where: {
+        userId: user.id,
+        city: { equals: targetCity, mode: "insensitive" },
+        lat: { not: null },
+        lng: { not: null },
+      },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      select: { lat: true, lng: true },
+    });
+    if (defaultAddr?.lat != null && defaultAddr?.lng != null) {
+      addressCoords = { lat: defaultAddr.lat, lng: defaultAddr.lng };
+    }
+  }
+
+  const weather =
+    isKnownCity || addressCoords
+      ? await fetchCityWeather(targetCity, {
+          forceFail: params.forceWeatherFail,
+          coordsOverride: addressCoords,
+          fetchImpl: params.fetchImpl,
+        })
+      : null;
 
   const restaurants = await prisma.restaurant.findMany({
     where: {
@@ -307,6 +380,8 @@ export async function getContextualRecommendations(
     timeContext: timeInfo,
     weather,
     weatherStatus: weather ? "live" : "unavailable",
+    weatherInsight: weather ? buildWeatherInsight(weather, timeInfo.period) : null,
+    weatherLocationSource: weather ? weather.locationSource : null,
     appliedGuardrails: {
       diet,
       allergens,

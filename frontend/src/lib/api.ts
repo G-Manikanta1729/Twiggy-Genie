@@ -364,8 +364,11 @@ export interface ContextualRecommendationsResponse {
     condition: string;
     label: string;
     source: string;
+    locationSource?: "address_coordinates" | "city_fallback";
   } | null;
   weatherStatus: "live" | "unavailable";
+  weatherInsight?: string | null;
+  weatherLocationSource?: "address_coordinates" | "city_fallback" | null;
   items: ContextualRecommendationItem[];
 }
 

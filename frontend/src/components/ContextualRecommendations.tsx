@@ -56,6 +56,11 @@ export function ContextualRecommendations() {
           <h2 className="mt-2 font-display text-xl font-bold text-ink-950">
             {data.timeContext.label} in {data.city}
           </h2>
+          {data.weather && data.weatherInsight && (
+            <p className="mt-0.5 text-xs font-medium text-ink-500">
+              {data.weatherInsight}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">

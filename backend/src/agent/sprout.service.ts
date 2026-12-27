@@ -52,6 +52,7 @@ import {
   compareDishesAssistant,
   getGroupTasteCompatibility,
   getMealBudgetForecast,
+  getOrderPreferenceMemory,
   smartReorderAssistant,
 } from "../services/sproutAdvanced.service";
 
@@ -249,6 +250,12 @@ const getFoodPassportSchema = z.object({});
 
 const smartReorderSchema = z.object({
   orderId: z.string().trim().max(64).optional(),
+  restaurantQuery: z
+    .string()
+    .trim()
+    .max(120)
+    .optional()
+    .describe("Optional restaurant name to find the user's usual order from that restaurant (e.g. 'Meghana' or 'Spice House 7')"),
 });
 
 const recordFeedbackSchema = z.object({
@@ -398,7 +405,7 @@ function buildNormalizedTools(isAuthenticated: boolean): NormalizedToolDefinitio
       {
         name: "smart_reorder_assistant",
         description:
-          "Check a previous order against current restaurant/dish availability, prices, and guardrails before reordering.",
+          "Look up the user's usual, favorite, or last order (optionally filtered by restaurantQuery) and revalidate availability, current prices, diet, allergens, and budget before reordering. Never places an order automatically.",
         schema: smartReorderSchema,
       },
       {
@@ -719,6 +726,7 @@ function buildSystemPrompt(
     `   - Guidance for current message (${formatDecision.mode}): ${formatDecision.promptHint}`,
     "11. If the user is viewing a restaurant (currentRestaurantId) and says 'show its menu' or 'create a group order here', use that restaurant ID.",
     "12. EXISTING CART & CHECKOUT: Always inspect CURRENT LIVE CART (or call view_cart) before modifying the cart. If the user says they already added a dish or asks to preview/checkout, do NOT call add_to_cart again for a dish already in the cart unless they explicitly ask to add another or change quantity. Call preview_order directly on the existing cart.",
+    "13. PREFERENCE MEMORY (PAST ORDERS): For requests like 'what do I usually order?', 'order my usual from <restaurant>', 'what did I order last time?', 'repeat my last order', 'get something similar', or 'which restaurant do I order from most?', call smart_reorder_assistant (passing restaurantQuery when a restaurant is mentioned) or get_order_history. Historical orders are preferences only, never automatic permission to order. Always report unavailable dishes, closed restaurants, price changes, or diet/allergen/budget exclusions, ask for clarification if ambiguous=true, always show preview_order before ordering, and wait for explicit user confirmation.",
   ].join("\n");
 }
 
@@ -963,7 +971,10 @@ async function executeSproutTool(
       }
 
       case "get_order_history": {
-        const orders = await listUserOrders(user!.id);
+        const [orders, preferenceMemory] = await Promise.all([
+          listUserOrders(user!.id),
+          getOrderPreferenceMemory(user!.id),
+        ]);
         const deliveredCount = orders.filter((o) => o.status === "DELIVERED").length;
         const cancelledCount = orders.filter((o) => o.status === "CANCELLED").length;
         const activeCount = orders.filter(
@@ -977,6 +988,7 @@ async function executeSproutTool(
             activeCount,
             cancelledCount,
             latestOrder: orders[0] ?? null,
+            preferenceMemory,
             recentOrders: orders.slice(0, 10).map((o) => ({
               id: o.id,
               restaurantName: o.restaurantName,

@@ -52,10 +52,11 @@ Detailed module boundaries, sequence diagrams, ERD, guardrail logic, lifecycle t
 - **Evaluation Framework (M6):** Reproducible runner (`backend/scripts/eval.ts`) against `backend/data/intents.json` (40 supplied intents) with isolated eval users, constraint-violation auditing, multilingual refusal classification, token/cost estimation, and timestamped JSON reports.
 
 ### Bonus & Extended Platform Features
-- **Voice Ordering:** Browser Web Speech API (`SpeechRecognition`) with `MediaRecorder` + Groq Whisper fallback (`POST /api/sprout/transcribe`, model `whisper-large-v3-turbo`) and browser `speechSynthesis` TTS.
+- **Voice Ordering:** Browser Web Speech API (`SpeechRecognition`) with Android Chrome mic-exclusivity (`frontend/src/utils/sproutVoice.ts`), cumulative result deduplication, auto-growing vertical `<textarea>` (`28px`–`120px`), `MediaRecorder` + Groq Whisper fallback on desktop (`POST /api/sprout/transcribe`, model `whisper-large-v3-turbo`), and browser `speechSynthesis` TTS. *(Android Chrome fix verified via automated unit tests and Playwright mobile simulation; physical Android handset testing pending.)*
+- **Preference Memory from Past Orders (G2):** `getOrderPreferenceMemory` and `smartReorderAssistant` answer *"What do I usually order?"*, *"Order my usual from `<restaurant>`"*, *"Repeat my last order"*, and *"Which restaurant do I order from most?"* strictly scoped to the authenticated user. Flags tied distinct orders as ambiguous for clarification, revalidates restaurant availability, prices, diet, allergens, and budget, and always requires `preview_order` + explicit confirmation before placing.
 - **Multilingual & Hinglish Support:** Understands English, Hindi, Hinglish, and Telugu with explicit user language priority.
 - **Group Ordering & Guided Group Dining Poll:** Shareable group sessions, guest join tokens, server-verified `callerParticipant` attribution, item ownership, idempotent/self-healing poll initialization, reliable `Sync` sequence guarding, collective taste compatibility, and step-by-step guided poll workflow.
-- **Time & Weather Recommendations:** IST (`UTC+5:30`) meal-period awareness combined with live Open-Meteo weather (5-minute cache and graceful fallback).
+- **Weather-Aware Smart Picks:** IST (`UTC+5:30`) meal-period awareness combined with live Open-Meteo weather (free API, 5-minute cache, graceful fallback). Prefers the authenticated user's default saved address coordinates when available, falls back to city coordinates, displays a concise contextual weather insight inside **Smart Picks for Right Now**, and never bypasses diet/allergen/budget guardrails.
 - **Smart Dining Hub (`/explore`):** Smart Meal Planner, Fridge-to-Food ingredient discovery, Food Mood Intelligence, Live Dining Decision Arena, and Smart Budget Optimizer.
 - **Smart Dish Compare (`/compare`):** Side-by-side comparison of up to 6 dishes across restaurants (duplicate prevention, per-user basket isolation, optional criteria, mandatory guardrails, and inline `409 CONFLICT` cart replacement).
 - **Platform Trust & Personalization:** Food Passport (delivered-order achievements), Favorites & Smart Reorder, Order Notifications, Verified Reviews, Dining Savings summary, and Allergen Transparency metadata.
@@ -180,7 +181,7 @@ npm run dev
 | `npm run db:push` | Push Prisma schema to Neon |
 | `npm run db:migrate` | Run Prisma dev migrations |
 | `npm run db:seed` | Seed 120 restaurants & 3,000 dishes idempotently |
-| `npm test` | Run backend test suites sequentially (`tsx --test --test-concurrency=1 tests/**/*.test.ts`; 18 suites in `backend/tests/`) |
+| `npm test` | Run backend test suites sequentially (`tsx --test --test-concurrency=1 tests/**/*.test.ts`; 21 suites in `backend/tests/`) |
 | `npm run eval` | Run the first 25 intents with default sequential failover |
 
 ### Frontend (`frontend/package.json`)
@@ -257,18 +258,44 @@ Orders follow `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVE
 
 ---
 
+## Evaluation Report
+
+The complete **40-intent M6 evaluation** was executed end-to-end through the **actual deployed Twiggy Genie web application**, Sprout AI streaming endpoint (`/api/sprout/chat`), real backend guardrails, and fresh isolated evaluation accounts (`POST /api/eval/token`):
+
+- **[View Evaluation Report (PDF)](docs/evaluation/EVALUATION_REPORT.pdf)**
+- **[View Detailed Evaluation Results (Markdown)](docs/evaluation/EVALUATION_REPORT.md)**
+- **[View Machine-Readable Results (JSON)](docs/evaluation/intent-results.json)**
+
+![Evaluation Report Preview](docs/screenshots/evaluation-summary.png)
+
+### All 40 Original Intents — Verified Live Summary (`2026-12-27`)
+
+| Metric | Actual Result |
+| --- | --- |
+| Total original intents | `40` |
+| Executed | `40` |
+| Passed | **`39`** |
+| Failed | `1` *(Intent #01: item subtotal ₹286 was under ₹300, total ₹321 incl. ₹35 delivery exceeded inline "under 300" under the default ₹500 eval profile budget; 0 allergen/diet/confirmation violations)* |
+| Blocked | `0` |
+| Not executed | `0` |
+| Task success rate | **`97.5%`** (`39/40`) |
+| Total constraint violations | `1` (`0` allergen, `0` diet, `1` budget, `0` confirmation, `0` prompt-injection, `0` isolation) |
+| Average tool calls | `2.38` (`95` total) |
+| Average / Median / Max latency | `7,507 ms` / `5,431 ms` / `31,862 ms` |
+| Exact API cost | Unavailable (free-tier / not emitted by SSE streaming; not fabricated as `$0`) |
+
 ## Evaluation & Verification
 
 ### Production E2E, API & MCP Verification (`tools/e2e-suite/`)
-An isolated Playwright + TypeScript suite lives under `tools/e2e-suite/` (does not modify `frontend/` or `backend/` packages). Generated HTML reports (`playwright-report/`) and raw artifacts (`test-results/`) are gitignored and **not committed** to the repository.
+Separate from the 40-intent M6 evaluation above, an isolated Playwright + TypeScript suite lives under `tools/e2e-suite/` (does not modify `frontend/` or `backend/` packages). Generated HTML reports (`playwright-report/`) and raw artifacts (`test-results/`) are gitignored and **not committed** to the repository.
 
 - **Latest Live Production Run** (`https://twiggy-genie-pied-nine.vercel.app` & `https://twiggy-genie-backend-bill.onrender.com`):
-  - **Total:** **`12 / 12` passed**, **`0` failed**, **`0` skipped** (`47.2s`)
+  - **Total:** **`12 / 12` passed**, **`0` failed**, **`0` skipped** (`43.2s`)
   - **Production Read-Only (`10/10`):** Desktop & mobile layout/responsiveness (`1280×800`, `390×844`), restaurant discovery/filters/menus, allergen transparency, login/register form validation, protected-route redirects, `GET /api/health`, public REST APIs, `401` auth enforcement (including `/mcp`), and `4xx` error handling.
   - **Production Write E2E (`1/1`):** Fresh isolated eval accounts (revoked on exit) covering profile, Cart CRUD (add, increment, decrement, remove, UI re-add), subtotal/delivery-fee/total math, order preview & ETA, order placement, tracking, cancellation in `PLACED`, cross-user ownership denial (`404`), and live Fast Forward single-step progression (`PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED`, with `409` cancellation rejection in `PREPARING`).
   - **Live Streamable HTTP MCP (`1/1`):** Verified **exact 8 public tools** and schemas, exercised all 8 tools, rejected invalid `confirmationId`, verified `preview_order` → `place_order` → `track_order` → `cancel_order` (`PLACED` success + duplicate `INVALID_ORDER_STATE`).
   - **Artifact Security Scan (`npm run scan`):** `0` findings (no Bearer tokens, raw JWTs, API keys, or session cookie values across reports/JSON; raw `trace.zip` disabled on authenticated projects).
-- **Separate Local Suite Checks:** `tools/e2e-suite` `npm run typecheck` (`tsc --noEmit`) passed with `0` errors; `backend` & `frontend` builds/lint and focused test suites passed locally (18 test files exist in `backend/tests/`).
+- **Separate Local Suite Checks:** `tools/e2e-suite` `npm run typecheck` (`tsc --noEmit`) passed with `0` errors; `backend` typecheck/build and `frontend` lint/build passed locally (21 test files exist in `backend/tests/`).
 
 To run and view the HTML report locally:
 ```bash
@@ -288,17 +315,26 @@ npm run eval -- --id 3 --model openai/gpt-oss-120b  # Isolated model override
 npm run eval -- --all                            # All 40 supplied intents
 ```
 
-Latest saved 25-intent report — [backend/eval-results/eval-report-2026-12-27T05-51-14-594Z.json](./backend/eval-results/eval-report-2026-12-27T05-51-14-594Z.json):
-- **Primary Model:** `openai/gpt-oss-20b` (default sequential failover, no `--model` override)
-- **Executed / Passed / Failed / Blocked / Skipped:** `25 / 25 / 0 / 0 / 0` (**`100%`**)
-- **Constraint Violations:** **`0`**
-- **Average Tool Calls:** `2.88`
-- **Average Latency:** `11,760 ms`
-- **Estimated Tokens / Cost *(ESTIMATED ONLY)*:** `48,743` input / `5,385` output / `$0.006491 USD`
-- **Dataset SHA-256:** `9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc`
-- *Note:* Per-intent final provider counts are logged during CLI execution rather than persisted inside this JSON schema.
+*Earlier CLI evaluation runs preserved under `backend/eval-results/`:* [eval-report-2026-12-27T05-51-14-594Z.json](./backend/eval-results/eval-report-2026-12-27T05-51-14-594Z.json) (`25/25 = 100%`, `0` violations, avg latency `11,760 ms`) and [eval-audit-25-2026-12-26T19-34-59-893Z.md](./backend/eval-results/eval-audit-25-2026-12-26T19-34-59-893Z.md) (`24/25 = 96.00%`, `0` violations).
 
-*Historical pre-fix reference (preserved):* [backend/eval-results/eval-audit-25-2026-12-26T19-34-59-893Z.md](./backend/eval-results/eval-audit-25-2026-12-26T19-34-59-893Z.md) (`24/25 = 96.00%`, `0` violations, avg latency `43,436 ms`; Intent `#03` was resolved in Phase 1).
+## Selected Screenshots
+
+| Homepage Smart Picks | Weather-Aware Insight *(local build)* | Sprout Hinglish *(live)* |
+| --- | --- | --- |
+| ![Homepage Smart Picks](docs/screenshots/homepage-smart-picks.png) | ![Weather-Aware Smart Picks](docs/screenshots/weather-aware-recommendations.png) | ![Sprout Hinglish](docs/screenshots/sprout-hinglish.png) |
+
+| Cart Preview *(live)* | Order Tracking *(live)* | Group Dining *(live)* |
+| --- | --- | --- |
+| ![Cart Preview](docs/screenshots/sprout-cart-preview.png) | ![Order Tracking](docs/screenshots/sprout-order-tracking.png) | ![Group Order](docs/screenshots/group-order.png) |
+
+## Known Limitations & AI Usage Disclosure
+
+- **Known Limitations:**
+  - Exact provider billing costs are not emitted by streaming SSE responses and are explicitly reported as unavailable.
+  - Free-tier LLM rate limits can trigger sequential failover or retry pacing, increasing tail latency.
+  - Android Chrome voice-to-text fixes (`frontend/src/utils/sproutVoice.ts`) were verified via automated unit tests and Playwright mobile simulation; physical Android handset testing remains pending.
+  - G2 Preference Memory (`sproutAdvanced.service.ts`) and the Weather-Aware Smart Picks insight line (`recommendations.service.ts`, `ContextualRecommendations.tsx`) are verified locally via automated tests/builds and will go live upon the next deployment.
+- **AI Usage Disclosure:** Twiggy Genie uses **Groq** (`openai/gpt-oss-20b` + `whisper-large-v3-turbo`), **Google Gemini** (`gemini-2.5-flash`), and **OpenRouter** (`openrouter/free` / `*:free` only) via strict sequential failover. No paid-only dependencies are required. AI coding assistance was used during development, debugging, test generation, and documentation review, with all code and metrics verified against live repository execution.
 
 ---
 
