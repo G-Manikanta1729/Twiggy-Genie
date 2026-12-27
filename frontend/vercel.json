@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    {
+      "source": "/((?!api(?:/|$)|assets/|videos/|audio/|images/|favicon\\.svg$|icons\\.svg$|sprout-icon\\.jpg$).*)",
+      "destination": "/index.html"
+    }
+  ]
+}
