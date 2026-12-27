@@ -369,6 +369,11 @@ export interface GroupOrderSummary {
   expiresAt: string;
   orderId: string | null;
   requiresHighValueApproval: boolean;
+  callerParticipant?: {
+    id: string;
+    displayName: string;
+    isOrganizer: boolean;
+  } | null;
   restaurant: {
     id: string;
     name: string;
@@ -421,11 +426,15 @@ export const groupOrderApi = {
       body: JSON.stringify({ restaurantId }),
     }),
 
-  get: (shareCode: string) =>
+  get: (shareCode: string, participantToken?: string) =>
     request<{ group: GroupOrderSummary }>(
       `/api/group-orders/${encodeURIComponent(shareCode)}`,
-      {},
-      false,
+      {
+        headers: participantToken
+          ? { "X-Participant-Token": participantToken }
+          : undefined,
+      },
+      true,
     ),
 
   join: (shareCode: string, displayName?: string) =>
@@ -510,7 +519,7 @@ export const groupOrderApi = {
       }>;
     } = {},
   ) =>
-    request<{ poll: GroupPollSummary }>(
+    request<{ poll: GroupPollSummary; resumed?: boolean }>(
       `/api/group-orders/${encodeURIComponent(shareCode)}/poll`,
       { method: "POST", body: JSON.stringify(data) },
     ),

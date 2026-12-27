@@ -85,6 +85,7 @@ export function GuidedGroupPoll({
 }: GuidedGroupPollProps) {
   const [state, setState] = useState<GuidedPollStateResponse | null>(null);
   const [stage, setStage] = useState<PollStageId>("members");
+  const [initialLoading, setInitialLoading] = useState(hasJoined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -107,41 +108,79 @@ export function GuidedGroupPoll({
   const [confirmReopen, setConfirmReopen] = useState(false);
 
   const selectionQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const startingPollRef = useRef(false);
+  const hydratedPollKeyRef = useRef<string | null>(null);
   const stateRef = useRef<GuidedPollStateResponse | null>(null);
   useEffect(() => {
     stateRef.current = state;
   }, [state]);
   const pollId = state?.poll?.id ?? null;
 
-  const loadState = useCallback(async () => {
-    if (!hasJoined) return;
-    try {
-      const res = await guidedPollApi.getState(shareCode, participantToken);
-      setState(res);
-      if (res.myPreferences) {
-        setCuisines(res.myPreferences.preferredCuisines);
-        if (res.myPreferences.preferredDiet) {
-          setDiet(res.myPreferences.preferredDiet);
-        }
-        if (res.myPreferences.preferredBudget) {
-          setBudget(String(res.myPreferences.preferredBudget));
-        }
-        if (res.myPreferences.preferredSpice) {
-          setSpice(res.myPreferences.preferredSpice);
-        }
-        if (res.myPreferences.additionalNotes) {
-          setNotes(res.myPreferences.additionalNotes);
-        }
+  const loadState = useCallback(
+    async (surfaceError = false): Promise<GuidedPollStateResponse | null> => {
+      if (!hasJoined) {
+        setInitialLoading(false);
+        return null;
       }
-      if (res.poll?.allSelectionsAddedToCart) {
-        setStage("cart");
-      } else if (res.poll?.status === "FINALIZED") {
-        setStage((prev) => (prev === "cart" ? "cart" : "decision"));
+      try {
+        const res = await guidedPollApi.getState(shareCode, participantToken);
+        setState(res);
+        setError((prev) =>
+          prev && prev.includes("load group dining poll") ? null : prev,
+        );
+
+        const hydrationKey = res.poll
+          ? `${res.poll.id}:${res.caller.participantId}`
+          : null;
+        if (hydrationKey && hydratedPollKeyRef.current !== hydrationKey) {
+          hydratedPollKeyRef.current = hydrationKey;
+          if (res.myPreferences) {
+            setCuisines(res.myPreferences.preferredCuisines);
+            if (res.myPreferences.preferredDiet) {
+              setDiet(res.myPreferences.preferredDiet);
+            }
+            if (res.myPreferences.preferredBudget) {
+              setBudget(String(res.myPreferences.preferredBudget));
+            }
+            if (res.myPreferences.preferredSpice) {
+              setSpice(res.myPreferences.preferredSpice);
+            }
+            if (res.myPreferences.additionalNotes) {
+              setNotes(res.myPreferences.additionalNotes);
+            }
+            const savedStep = res.myPreferences.preferencesStep;
+            if (typeof savedStep === "number" && savedStep >= 1 && savedStep <= 5) {
+              setPrefStep(savedStep);
+            }
+          }
+          if (res.poll?.allSelectionsAddedToCart) {
+            setStage("cart");
+          } else if (res.poll?.status === "FINALIZED") {
+            setStage("decision");
+          }
+        } else if (res.poll?.allSelectionsAddedToCart) {
+          setStage("cart");
+        } else if (res.poll?.status === "FINALIZED") {
+          setStage((prev) => (prev === "cart" ? "cart" : "decision"));
+        }
+        return res;
+      } catch (err) {
+        const isPreJoinUnauth =
+          err instanceof ApiError && err.status === 401 && !hasJoined;
+        if (!isPreJoinUnauth && (surfaceError || hasJoined)) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "Could not load group dining poll. Click Sync to retry.",
+          );
+        }
+        return null;
+      } finally {
+        setInitialLoading(false);
       }
-    } catch {
-      // Silent poll fallback when not joined yet
-    }
-  }, [shareCode, hasJoined, participantToken]);
+    },
+    [shareCode, hasJoined, participantToken],
+  );
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -205,17 +244,49 @@ export function GuidedGroupPoll({
   const analysis = poll?.analysisSummary ?? null;
 
   async function handleStartPoll() {
+    if (startingPollRef.current) return;
+    startingPollRef.current = true;
     setBusy(true);
     setError(null);
     try {
       await groupOrderApi.startPoll(shareCode, {
         title: "Interactive Group Dining Poll",
       });
-      await loadState();
-      setStage("preferences");
+      const latest = await loadState(true);
+      if (latest?.poll) {
+        if (latest.poll.allSelectionsAddedToCart) {
+          setStage("cart");
+        } else if (latest.poll.status === "FINALIZED") {
+          setStage("decision");
+        } else {
+          setStage("preferences");
+        }
+      }
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.code === "POLL_EXISTS" || err.code === "POLL_ALREADY_FINALIZED")
+      ) {
+        const latest = await loadState(true);
+        if (latest?.poll) {
+          setStage(
+            latest.poll.allSelectionsAddedToCart
+              ? "cart"
+              : latest.poll.status === "FINALIZED"
+                ? "decision"
+                : "preferences",
+          );
+          if (err.code === "POLL_ALREADY_FINALIZED") {
+            setSuccessMsg(
+              "Loaded finalized poll. You can review the decision or reopen the poll.",
+            );
+          }
+          return;
+        }
+      }
       setError(err instanceof ApiError ? err.message : "Could not start poll.");
     } finally {
+      startingPollRef.current = false;
       setBusy(false);
     }
   }
@@ -355,7 +426,7 @@ export function GuidedGroupPoll({
 
         <button
           type="button"
-          onClick={() => void loadState()}
+          onClick={() => void loadState(true)}
           className="inline-flex items-center gap-1 rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 hover:bg-surface-canvas"
         >
           <RefreshCw className="h-3.5 w-3.5" />
@@ -438,7 +509,12 @@ export function GuidedGroupPoll({
             </table>
           </div>
 
-          {!poll ? (
+          {initialLoading ? (
+            <div className="flex items-center justify-center gap-2 rounded-2xl border border-surface-border bg-surface-canvas p-4 text-xs text-ink-600">
+              <Loader2 className="h-4 w-4 animate-spin text-sprout-600" />
+              Loading group dining poll...
+            </div>
+          ) : !poll ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sprout-200 bg-sprout-50/60 p-4 text-xs">
               <p className="text-ink-700">
                 Participants will answer 5 quick preference questions, pick
@@ -841,7 +917,15 @@ export function GuidedGroupPoll({
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
+                  setError(null);
                   try {
+                    if (selectionQueueRef.current.size > 0) {
+                      await Promise.all(
+                        Array.from(selectionQueueRef.current.values()).map((p) =>
+                          p.catch(() => {}),
+                        ),
+                      );
+                    }
                     const res = await guidedPollApi.completeSelections(
                       shareCode,
                       participantToken,
@@ -992,6 +1076,7 @@ export function GuidedGroupPoll({
                               disabled={busy}
                               onClick={async () => {
                                 setBusy(true);
+                                setError(null);
                                 try {
                                   const res =
                                     await guidedPollApi.approveRecommendation(
@@ -1002,6 +1087,12 @@ export function GuidedGroupPoll({
                                       },
                                     );
                                   setState(res);
+                                } catch (err) {
+                                  setError(
+                                    err instanceof ApiError
+                                      ? err.message
+                                      : "Could not update recommendation approval.",
+                                  );
                                 } finally {
                                   setBusy(false);
                                 }
@@ -1133,10 +1224,18 @@ export function GuidedGroupPoll({
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
+                      setError(null);
                       try {
                         const res = await guidedPollApi.reopen(shareCode);
                         setState(res);
                         setConfirmReopen(false);
+                        setSuccessMsg("Poll reopened! Participants can update choices.");
+                      } catch (err) {
+                        setError(
+                          err instanceof ApiError
+                            ? err.message
+                            : "Could not reopen poll.",
+                        );
                       } finally {
                         setBusy(false);
                       }

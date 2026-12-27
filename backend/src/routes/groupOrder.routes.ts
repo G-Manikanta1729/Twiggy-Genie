@@ -78,10 +78,17 @@ groupOrderRouter.post("/", requireAuth, async (req: Request, res: Response) => {
   res.status(201).json(result);
 });
 
-groupOrderRouter.get("/:shareCode", async (req: Request, res: Response) => {
-  const group = await getGroupOrderSummary(getShareCode(req));
-  res.status(200).json({ group });
-});
+groupOrderRouter.get(
+  "/:shareCode",
+  optionalAuth,
+  async (req: Request, res: Response) => {
+    const group = await getGroupOrderSummary(getShareCode(req), {
+      user: req.user,
+      participantToken: getParticipantToken(req),
+    });
+    res.status(200).json({ group });
+  },
+);
 
 groupOrderRouter.post(
   "/:shareCode/join",
@@ -225,7 +232,7 @@ groupOrderRouter.post(
     if (!req.user) throw unauthorized();
     const input = startPollSchema.parse(req.body ?? {});
     const result = await startGroupPoll(getShareCode(req), req.user, input);
-    res.status(201).json(result);
+    res.status(result.resumed ? 200 : 201).json(result);
   },
 );
 

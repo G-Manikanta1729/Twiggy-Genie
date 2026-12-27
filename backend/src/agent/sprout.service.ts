@@ -540,6 +540,105 @@ function formatLiveCartPromptSection(cart: CartView | null): string[] {
   ];
 }
 
+export type SproutFormatMode =
+  | "interactive_cards"
+  | "table"
+  | "numbered_steps"
+  | "bullet_list"
+  | "structured_sections"
+  | "conversational";
+
+export interface FormattingDecision {
+  mode: SproutFormatMode;
+  reason: string;
+  promptHint: string;
+}
+
+/**
+ * Evaluates a user query against Sprout's six presentation criteria before response generation
+ * so Groq, Gemini, and OpenRouter consistently pick the clearest output structure.
+ */
+export function classifyResponseFormatIntent(
+  userMessage: string,
+): FormattingDecision {
+  const clean = userMessage.trim();
+  const lower = clean.toLowerCase();
+
+  if (
+    /\b(menu|show menu|dishes? (at|from|in)|browse restaurants?|cart|preview_order|preview my order|track order|create group)\b/i.test(
+      lower,
+    ) &&
+    !/\b(compare|vs\.?|versus|side[- ]by[- ]side|table)\b/i.test(lower)
+  ) {
+    return {
+      mode: "interactive_cards",
+      reason: "Existing interactive UI cards represent menu, restaurant, cart, preview, or order data",
+      promptHint:
+        "If an interactive UI card (get_menu, search_restaurants, preview_order, track_order, create_group_order) succeeds, summarize in 1–2 concise sentences without duplicating all item fields in Markdown.",
+    };
+  }
+
+  if (
+    /\b(compare|comparison|vs\.?|versus|side[- ]by[- ]side|tabulate|in a table|table format|price comparison|feature comparison|schedule|timetable)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      mode: "table",
+      reason: "Multiple comparable entities share common attributes suited for tabular reading",
+      promptHint:
+        "Present the comparison using a compact Markdown table (2–5 columns, concise cells) followed by a brief 1–2 sentence takeaway.",
+    };
+  }
+
+  if (
+    /\b(how (do i|to|can i|does checkout|does group)|step[- ]by[- ]step|steps\b|procedure|workflow|setup|configure|install|guide)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      mode: "numbered_steps",
+      reason: "Content represents sequential instructions, setup steps, or workflow stages",
+      promptHint:
+        "Present the sequence as clear numbered steps (1., 2., 3., ...) with brief explanations.",
+    };
+  }
+
+  if (
+    /\b(architecture|project report|technical|explain in detail|explain .* in detail|detailed explanation|in detail|how .{1,60} works?|deep dive|pros and cons|advantages.*(?:disadvantages|limitations)|limitations.*recommendations|multi[- ]?topic|breakdown)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      mode: "structured_sections",
+      reason: "Multi-topic or analytical explanation benefits from headings and structured sections",
+      promptHint:
+        "Organize the response using clear Markdown headings (## / ###) with concise paragraphs, bullet points, or a summary table where helpful.",
+    };
+  }
+
+  if (
+    clean.split(/\s+/).length >= 4 &&
+    /\b(recommend|suggest|top \d+|options|ideas|alternatives|picks|list of)\b/i.test(
+      lower,
+    )
+  ) {
+    return {
+      mode: "bullet_list",
+      reason: "Non-sequential collection or recommendations are clearest as concise bullets",
+      promptHint:
+        "Use concise bullet points highlighting each option's key details (or rely on interactive cards if already shown).",
+    };
+  }
+
+  return {
+    mode: "conversational",
+    reason: "Short greeting, clarification, confirmation, or single-point follow-up reads best as natural prose",
+    promptHint:
+      "Respond naturally in concise conversational sentences without forcing unnecessary tables or headings.",
+  };
+}
+
 function buildSystemPrompt(
   user: AuthenticatedUser | undefined,
   context?: SproutPageContext,
@@ -588,6 +687,7 @@ function buildSystemPrompt(
       ];
 
   const cartLines = user ? formatLiveCartPromptSection(liveCart) : [];
+  const formatDecision = classifyResponseFormatIntent(userMessage);
 
   return [
     "You are Sprout, Twiggy Genie's Smart Dining Companion and website assistant.",
@@ -609,7 +709,14 @@ function buildSystemPrompt(
     "7. ORDER HISTORY vs TRACKING: For questions like 'how many orders have I placed', 'total orders', 'delivered/cancelled orders', or 'what was my last order', ALWAYS call get_order_history (NEVER track_order). Only call track_order with a real non-empty orderId (or omit orderId to check the latest order). Never pass an empty string for orderId.",
     "8. For profile, saved addresses, favorites, notifications, or spending/savings questions, call get_website_snapshot to read live backend data.",
     "9. For guest authentication requests like 'Can you log in for me?', explain clearly that login must be done on the secure Sign In page (never claim they are logged in and never ask for passwords in chat).",
-    "10. Keep responses cleanly formatted using short paragraphs and concise bulleted lists. NEVER output wide multi-column Markdown tables inside chat; rely on concise bullet points and the interactive UI cards.",
+    "10. UNIVERSAL INTELLIGENT FORMATTING — Decide presentation from the actual content (never alter facts, prices, safety, or allergens):",
+    "   - Interactive UI Cards FIRST: When search_restaurants, get_menu, preview_order, track_order, or create_group_order succeeds, interactive cards already display dishes, prices, ratings, prep time, spice level, allergens, and Add/Compare actions. Do NOT repeat every menu item or split each dish into nested attribute bullets; give a brief 1–2 sentence overview + safety notes.",
+    "   - Tables (2–5 concise columns): Use Markdown tables when comparing multiple restaurants, dishes, prices, features, or schedules without an interactive menu card.",
+    "   - Numbered Steps: Use 1., 2., 3. for sequential workflows, setup guides, or instructions.",
+    "   - Bullet Lists: Use concise bullets for non-sequential recommendations, pros/cons, or key observations.",
+    "   - Structured Sections: Use ## / ### headings for detailed explanations, technical answers, or multi-topic reports.",
+    "   - Conversational Prose: Keep greetings, simple questions, clarifications, and short follow-ups natural without forcing tables.",
+    `   - Guidance for current message (${formatDecision.mode}): ${formatDecision.promptHint}`,
     "11. If the user is viewing a restaurant (currentRestaurantId) and says 'show its menu' or 'create a group order here', use that restaurant ID.",
     "12. EXISTING CART & CHECKOUT: Always inspect CURRENT LIVE CART (or call view_cart) before modifying the cart. If the user says they already added a dish or asks to preview/checkout, do NOT call add_to_cart again for a dish already in the cart unless they explicitly ask to add another or change quantity. Call preview_order directly on the existing cart.",
   ].join("\n");

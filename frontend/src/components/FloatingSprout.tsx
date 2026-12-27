@@ -35,6 +35,7 @@ import {
 } from "../lib/api";
 import { CompareDishButton } from "./CompareDishButton";
 import { SafeMarkdown } from "./SafeMarkdown";
+import { compactRedundantMenuText } from "../utils/sproutMenuText";
 
 interface SpeechRecognitionLike {
   lang: string;
@@ -130,6 +131,207 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+interface MenuTraceDish {
+  id: string;
+  name: string;
+  price: number;
+  vegType: string;
+  jainFriendly?: boolean;
+  spiceLevel?: number;
+  prepMinutes?: number;
+  rating?: number;
+  allergens?: string[];
+  safety?: { safe: boolean; reasons?: string[] };
+  transparency?: {
+    recordedAllergens?: string[];
+    ingredientInfoStatus?: string;
+    allergenInfoStatus?: string;
+    summary?: string;
+  };
+}
+
+function MenuToolResultCard({
+  data,
+  onAddDish,
+}: {
+  data: Record<string, unknown>;
+  onAddDish: (dishId: string) => void;
+}) {
+  const [showAll, setShowAll] = useState(false);
+
+  const restMeta = data.restaurant as
+    | {
+        id?: string;
+        name?: string;
+        cuisine?: string;
+        rating?: number;
+        openHours?: string;
+        isOpen?: boolean;
+      }
+    | undefined;
+  const blockedSummary = data.blockedSummary as
+    | { blockedCount?: number; conflictReasons?: string[] }
+    | undefined;
+  const allSafeItems = (
+    (data.items as MenuTraceDish[] | undefined) ?? []
+  ).filter((d) => d.safety?.safe !== false);
+
+  if (allSafeItems.length === 0 && !blockedSummary) return null;
+
+  const visibleItems = showAll ? allSafeItems : allSafeItems.slice(0, 4);
+  const hasMore = allSafeItems.length > 4;
+
+  return (
+    <div
+      data-testid="sprout-structured-menu"
+      className="mt-2 space-y-2 rounded-xl border border-surface-border bg-white p-2.5 text-[11px]"
+    >
+      {restMeta?.name && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-surface-border pb-1.5">
+          <div className="min-w-0">
+            <p className="truncate font-display text-xs font-bold text-ink-950">
+              {restMeta.name}
+              {restMeta.id ? (
+                <span className="ml-1 font-mono text-[10px] font-normal text-ink-400">
+                  ({restMeta.id})
+                </span>
+              ) : null}
+            </p>
+            <p className="text-[10px] text-ink-500">
+              {[
+                restMeta.cuisine,
+                typeof restMeta.rating === "number"
+                  ? `★ ${restMeta.rating.toFixed(1)}`
+                  : null,
+                restMeta.openHours,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {typeof restMeta.isOpen === "boolean" && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  restMeta.isOpen
+                    ? "bg-sprout-100 text-sprout-800"
+                    : "bg-rose-100 text-rose-700"
+                }`}
+              >
+                {restMeta.isOpen ? "Open" : "Closed"}
+              </span>
+            )}
+            <span className="rounded-full bg-surface-canvas px-2 py-0.5 text-[10px] font-medium text-ink-600">
+              {allSafeItems.length} dish{allSafeItems.length === 1 ? "" : "es"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {blockedSummary && (blockedSummary.blockedCount ?? 0) > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1 text-[10px] text-amber-900">
+          {blockedSummary.blockedCount} item(s) filtered by your safety guardrails
+          {blockedSummary.conflictReasons && blockedSummary.conflictReasons.length > 0
+            ? ` (${blockedSummary.conflictReasons.slice(0, 2).join("; ")})`
+            : ""}
+          .
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        {visibleItems.map((d) => {
+          const allergens =
+            d.transparency?.recordedAllergens ??
+            (Array.isArray(d.allergens) ? d.allergens : []);
+          const ingredientsUnavailable =
+            d.transparency?.ingredientInfoStatus === "unavailable";
+
+          return (
+            <div
+              key={d.id}
+              data-testid="sprout-menu-dish-card"
+              className="rounded-xl border border-surface-border bg-surface-canvas p-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1">
+                    <p className="font-bold text-ink-950">{d.name}</p>
+                    <span className="rounded bg-white px-1 py-0.5 font-mono text-[9px] text-ink-500 ring-1 ring-surface-border">
+                      {d.id}
+                    </span>
+                    {d.jainFriendly && (
+                      <span className="rounded bg-sprout-100 px-1.5 py-0.5 text-[9px] font-semibold text-sprout-800">
+                        Jain
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-[10px] text-ink-600">
+                    <span className="font-semibold text-ink-900">₹{d.price}</span>
+                    {" · "}
+                    <span>{d.vegType}</span>
+                    {typeof d.rating === "number"
+                      ? ` · ★ ${d.rating.toFixed(1)}`
+                      : ""}
+                    {typeof d.prepMinutes === "number"
+                      ? ` · ${d.prepMinutes}m`
+                      : ""}
+                    {typeof d.spiceLevel === "number"
+                      ? ` · Spice ${d.spiceLevel}/5`
+                      : ""}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-ink-500">
+                    {allergens.length > 0
+                      ? `Allergens: ${allergens.join(", ")}`
+                      : "Allergens: None recorded"}
+                    {ingredientsUnavailable
+                      ? " · Full ingredients unavailable"
+                      : ""}
+                  </p>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  <CompareDishButton
+                    compact
+                    dish={{
+                      id: d.id,
+                      name: d.name,
+                      restaurantId: restMeta?.id ?? "unknown",
+                      restaurantName: restMeta?.name ?? "Menu Pick",
+                      price: d.price,
+                      vegType: d.vegType,
+                      spiceLevel: d.spiceLevel,
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onAddDish(d.id)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sprout-600 px-2 py-1 font-semibold text-white hover:bg-sprout-700"
+                  >
+                    <ShoppingBag className="h-3 w-3" />
+                    Add
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => setShowAll((prev) => !prev)}
+          className="w-full rounded-lg border border-sprout-200 bg-sprout-50/60 py-1 text-center text-[10px] font-semibold text-sprout-800 hover:bg-sprout-100/70"
+        >
+          {showAll
+            ? "Show fewer dishes"
+            : `Show all ${allSafeItems.length} dishes`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function ToolResultCards({
   trace,
   onQuickPrompt,
@@ -206,64 +408,7 @@ function ToolResultCards({
   }
 
   if (trace.tool === "get_menu") {
-    const restMeta = data.restaurant as
-      | { id?: string; name?: string }
-      | undefined;
-    const items = (
-      (data.items as Array<{
-        id: string;
-        name: string;
-        price: number;
-        vegType: string;
-        spiceLevel?: number;
-        safety?: { safe: boolean };
-      }>) ?? []
-    )
-      .filter((d) => d.safety?.safe !== false)
-      .slice(0, 4);
-    if (items.length === 0) return null;
-    return (
-      <div className="mt-2 space-y-1.5">
-        {items.map((d) => (
-          <div
-            key={d.id}
-            className="flex items-center justify-between gap-2 rounded-xl border border-surface-border bg-surface-canvas px-2.5 py-2 text-[11px]"
-          >
-            <div className="min-w-0">
-              <p className="truncate font-bold text-ink-950">{d.name}</p>
-              <p className="text-ink-500">
-                ₹{d.price} · {d.vegType}
-                {typeof d.spiceLevel === "number"
-                  ? ` · Spice ${d.spiceLevel}/5`
-                  : ""}
-              </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <CompareDishButton
-                compact
-                dish={{
-                  id: d.id,
-                  name: d.name,
-                  restaurantId: restMeta?.id ?? "unknown",
-                  restaurantName: restMeta?.name ?? "Menu Pick",
-                  price: d.price,
-                  vegType: d.vegType,
-                  spiceLevel: d.spiceLevel,
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => onAddDish(d.id)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sprout-600 px-2 py-1 font-semibold text-white hover:bg-sprout-700"
-              >
-                <ShoppingBag className="h-3 w-3" />
-                Add
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-    );
+    return <MenuToolResultCard data={data} onAddDish={onAddDish} />;
   }
 
   if (trace.tool === "preview_order" && data.preview) {
@@ -1355,7 +1500,11 @@ export function FloatingSprout() {
                   {msg.role === "user" ? (
                     msg.content
                   ) : (
-                    <SafeMarkdown content={msg.content} />
+                    <SafeMarkdown
+                      content={
+                        compactRedundantMenuText(msg.content, msg.toolTraces).text
+                      }
+                    />
                   )}
                   {msg.role === "assistant" && speechOutputSupported && (
                     <div className="mt-1.5 flex justify-end">
@@ -1410,15 +1559,31 @@ export function FloatingSprout() {
                 {streamingTraces.map((trace) => (
                   <div
                     key={trace.id}
-                    className="flex w-full items-center gap-1.5 rounded-xl border border-surface-border bg-white px-2.5 py-1.5 text-[11px]"
+                    className="w-full rounded-xl border border-surface-border bg-white px-2.5 py-1.5 text-[11px]"
                   >
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-sprout-600" />
-                    <span className="font-mono font-semibold text-ink-900">
-                      {trace.tool}
-                    </span>
-                    <span className="truncate text-ink-500">
-                      — {trace.summary}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {trace.ok ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-sprout-600" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                      )}
+                      <span className="font-mono font-semibold text-ink-900">
+                        {trace.tool}
+                      </span>
+                      <span className="truncate text-ink-500">
+                        — {trace.summary}
+                      </span>
+                    </div>
+                    <ToolResultCards
+                      trace={trace}
+                      onQuickPrompt={(t) => void sendMessage(t)}
+                      onAddDish={(id) => void handleCardAddDish(id)}
+                      onConfirmPreview={(cid, hv) =>
+                        void handleConfirmPreview(cid, hv)
+                      }
+                      onCancelOrder={(oid) => void handleCancelOrder(oid)}
+                      onCloseChat={() => setIsOpen(false)}
+                    />
                   </div>
                 ))}
 
@@ -1432,7 +1597,13 @@ export function FloatingSprout() {
 
                 {streamingReply && (
                   <div className="max-w-[90%] rounded-2xl rounded-tl-sm border border-surface-border bg-white px-3.5 py-2.5 text-xs leading-relaxed text-ink-900 shadow-xs">
-                    <SafeMarkdown content={streamingReply} />
+                    <SafeMarkdown
+                      isStreaming
+                      content={
+                        compactRedundantMenuText(streamingReply, streamingTraces)
+                          .text
+                      }
+                    />
                   </div>
                 )}
               </div>

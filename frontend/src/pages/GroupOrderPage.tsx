@@ -78,24 +78,49 @@ export function GroupOrderPage() {
   const [highValueConfirmed, setHighValueConfirmed] = useState(false);
   const [compat, setCompat] = useState<GroupTasteCompatibility | null>(null);
 
+  const effectiveParticipantId =
+    group?.callerParticipant !== undefined
+      ? (group.callerParticipant?.id ?? null)
+      : (participant?.participantId ?? null);
+
+  const effectiveParticipantToken =
+    participant &&
+    (!group?.callerParticipant ||
+      participant.participantId === group.callerParticipant.id)
+      ? participant.participantToken
+      : undefined;
+
   const refreshGroup = useCallback(async () => {
     if (!shareCode) return;
-    const res = await groupOrderApi.get(shareCode);
+    const res = await groupOrderApi.get(shareCode, effectiveParticipantToken);
     setGroup(res.group);
     return res.group;
-  }, [shareCode]);
+  }, [shareCode, effectiveParticipantToken]);
 
   useEffect(() => {
     if (!shareCode) return;
     let cancelled = false;
+    const stored = getStoredParticipant(shareCode);
     Promise.all([
-      groupOrderApi.get(shareCode),
+      groupOrderApi.get(shareCode, stored?.participantToken),
       groupCompatibilityApi.get(shareCode).catch(() => ({ compatibility: null })),
     ])
       .then(async ([res, compatRes]) => {
         if (cancelled) return;
         setGroup(res.group);
         setCompat(compatRes.compatibility);
+        if (
+          res.group.callerParticipant &&
+          stored &&
+          stored.participantId !== res.group.callerParticipant.id
+        ) {
+          setParticipant(null);
+          try {
+            localStorage.removeItem(`twiggy_group_${shareCode}`);
+          } catch {
+            // Ignore storage errors
+          }
+        }
         const menuRes = await restaurantApi.getMenu(res.group.restaurant.id, {
           onlySafe: Boolean(user),
           respectProfile: Boolean(user),
@@ -157,7 +182,7 @@ export function GroupOrderPage() {
     if (!shareCode || !group) return;
     setError(null);
     const prevGroup = group;
-    const myParticipantId = participant?.participantId ?? "";
+    const myParticipantId = effectiveParticipantId ?? "";
     const dishMeta = menu.find((d) => d.id === dishId);
     if (dishMeta && myParticipantId) {
       const existing = group.items.find(
@@ -188,7 +213,8 @@ export function GroupOrderPage() {
               vegType: dishMeta.vegType,
               jainFriendly: dishMeta.jainFriendly,
               participantId: myParticipantId,
-              participantName: user?.name ?? "You",
+              participantName:
+                group.callerParticipant?.displayName ?? user?.name ?? "You",
             },
           ],
         });
@@ -198,7 +224,7 @@ export function GroupOrderPage() {
       const res = await groupOrderApi.addItem(
         shareCode,
         { dishId, quantity: 1 },
-        participant?.participantToken,
+        effectiveParticipantToken,
       );
       setGroup(res.group);
     } catch (err) {
@@ -229,7 +255,7 @@ export function GroupOrderPage() {
         shareCode,
         itemId,
         quantity,
-        participant?.participantToken,
+        effectiveParticipantToken,
       );
       setGroup(res.group);
     } catch (err) {
@@ -305,13 +331,17 @@ export function GroupOrderPage() {
 
   const organizerParticipant = group.participants.find((p) => p.isOrganizer);
   const isOrganizer =
-    Boolean(user && organizerParticipant && user.name === organizerParticipant.displayName) ||
-    Boolean(
-      participant &&
-        organizerParticipant &&
-        participant.participantId === organizerParticipant.id,
-    );
-  const hasJoined = Boolean(participant) || isOrganizer;
+    group.callerParticipant !== undefined
+      ? Boolean(group.callerParticipant?.isOrganizer)
+      : Boolean(
+          participant &&
+            organizerParticipant &&
+            participant.participantId === organizerParticipant.id,
+        );
+  const hasJoined =
+    group.callerParticipant !== undefined
+      ? Boolean(group.callerParticipant)
+      : Boolean(participant) || isOrganizer;
   const isOpen = group.status === "OPEN";
 
   return (
@@ -434,7 +464,7 @@ export function GroupOrderPage() {
           shareCode={shareCode}
           isOrganizer={isOrganizer}
           hasJoined={hasJoined}
-          participantToken={participant?.participantToken}
+          participantToken={effectiveParticipantToken}
           onCartUpdated={async () => {
             await refreshGroup();
           }}
@@ -517,7 +547,7 @@ export function GroupOrderPage() {
                       const myItem = group.items.find(
                         (i) =>
                           i.dishId === dish.id &&
-                          i.participantId === participant?.participantId,
+                          i.participantId === effectiveParticipantId,
                       );
                       if (myItem) {
                         return (
@@ -586,7 +616,7 @@ export function GroupOrderPage() {
             <ul className="mt-4 space-y-3">
               {group.items.map((item) => {
                 const isMine =
-                  participant?.participantId === item.participantId;
+                  effectiveParticipantId === item.participantId;
                 return (
                   <li
                     key={item.id}

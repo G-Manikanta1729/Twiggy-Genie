@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import {
   AppError,
@@ -80,7 +81,38 @@ export async function createGroupOrder(
   };
 }
 
-export async function getGroupOrderSummary(shareCode: string) {
+async function findCallerParticipant(
+  groupId: string,
+  user?: AuthenticatedUser,
+  participantToken?: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  if (user) {
+    const byUser = await db.groupParticipant.findFirst({
+      where: { groupOrderId: groupId, userId: user.id },
+    });
+    if (byUser) return byUser;
+  }
+
+  if (participantToken) {
+    const byToken = await db.groupParticipant.findFirst({
+      where: { groupOrderId: groupId, participantToken },
+    });
+    if (
+      byToken &&
+      (!user || byToken.userId === null || byToken.userId === user.id)
+    ) {
+      return byToken;
+    }
+  }
+
+  return null;
+}
+
+export async function getGroupOrderSummary(
+  shareCode: string,
+  auth?: { user?: AuthenticatedUser; participantToken?: string },
+) {
   const group = await prisma.groupOrder.findUnique({
     where: { shareCode },
     include: {
@@ -149,6 +181,10 @@ export async function getGroupOrderSummary(shareCode: string) {
 
   const deliveryFee = calculateDeliveryFee(subtotal);
   const totalAmount = subtotal + deliveryFee;
+  const caller =
+    auth?.user || auth?.participantToken
+      ? await findCallerParticipant(group.id, auth.user, auth.participantToken)
+      : null;
 
   return {
     id: group.id,
@@ -157,6 +193,13 @@ export async function getGroupOrderSummary(shareCode: string) {
     expiresAt: group.expiresAt,
     orderId: group.orderId,
     requiresHighValueApproval: totalAmount > HIGH_VALUE_THRESHOLD,
+    callerParticipant: caller
+      ? {
+          id: caller.id,
+          displayName: caller.displayName,
+          isOrganizer: caller.isOrganizer,
+        }
+      : null,
     restaurant: {
       id: group.restaurant.id,
       name: group.restaurant.name,
@@ -247,20 +290,10 @@ async function resolveCallerParticipant(
   groupId: string,
   user?: AuthenticatedUser,
   participantToken?: string,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ) {
-  if (participantToken) {
-    const byToken = await prisma.groupParticipant.findFirst({
-      where: { groupOrderId: groupId, participantToken },
-    });
-    if (byToken) return byToken;
-  }
-
-  if (user) {
-    const byUser = await prisma.groupParticipant.findFirst({
-      where: { groupOrderId: groupId, userId: user.id },
-    });
-    if (byUser) return byUser;
-  }
+  const caller = await findCallerParticipant(groupId, user, participantToken, db);
+  if (caller) return caller;
 
   throw unauthorized("Please join this group order before modifying items.");
 }
@@ -270,97 +303,101 @@ export async function addGroupOrderItem(
   input: { dishId: string; quantity: number },
   auth: { user?: AuthenticatedUser; participantToken?: string },
 ) {
-  await prisma.$transaction(async (tx) => {
-    const group = await tx.groupOrder.findUnique({
-      where: { shareCode },
-      include: { restaurant: true, organizer: true },
-    });
-
-    if (!group) throw notFound("Group order session not found");
-    if (group.expiresAt <= new Date() || group.status === "EXPIRED") {
-      throw new AppError(400, "GROUP_EXPIRED", "This group order has expired.");
-    }
-    if (group.status !== "OPEN") {
-      throw new AppError(
-        409,
-        "GROUP_LOCKED",
-        `Group order is ${group.status} and cannot be modified.`,
-      );
-    }
-    if (!group.restaurant.isOpen) {
-      throw new AppError(
-        400,
-        "RESTAURANT_CLOSED",
-        `${group.restaurant.name} is currently closed.`,
-      );
-    }
-
-    const participant = await resolveCallerParticipant(
-      group.id,
-      auth.user,
-      auth.participantToken,
-    );
-
-    const dish = await tx.dish.findUnique({ where: { id: input.dishId } });
-    if (!dish || dish.restaurantId !== group.restaurantId) {
-      throw badRequest(
-        `Dish ${input.dishId} does not belong to ${group.restaurant.name}.`,
-      );
-    }
-
-    // Enforce caller's guardrails if authenticated, and always enforce organizer's allergen/diet rules
-    const profileToCheck = auth.user ?? group.organizer;
-    const safety = evaluateDishGuardrails(dish, {
-      diet: profileToCheck.diet,
-      allergens: Array.from(
-        new Set([
-          ...group.organizer.allergens,
-          ...(auth.user?.allergens ?? []),
-        ]),
-      ),
-    });
-
-    if (!safety.safe) {
-      throw new AppError(
-        400,
-        "GUARDRAIL_VIOLATION",
-        `Cannot add ${dish.name}: ${safety.reasons.join("; ")}`,
-      );
-    }
-
-    const existing = await tx.groupOrderItem.findUnique({
-      where: {
-        groupOrderId_participantId_dishId: {
-          groupOrderId: group.id,
-          participantId: participant.id,
-          dishId: dish.id,
-        },
-      },
-    });
-
-    const nextQty = (existing?.quantity ?? 0) + input.quantity;
-    if (nextQty > 20) {
-      throw badRequest("Maximum quantity per dish per participant is 20");
-    }
-
-    if (existing) {
-      await tx.groupOrderItem.update({
-        where: { id: existing.id },
-        data: { quantity: nextQty },
+  await prisma.$transaction(
+    async (tx) => {
+      const group = await tx.groupOrder.findUnique({
+        where: { shareCode },
+        include: { restaurant: true, organizer: true },
       });
-    } else {
-      await tx.groupOrderItem.create({
-        data: {
-          groupOrderId: group.id,
-          participantId: participant.id,
-          dishId: dish.id,
-          quantity: input.quantity,
+
+      if (!group) throw notFound("Group order session not found");
+      if (group.expiresAt <= new Date() || group.status === "EXPIRED") {
+        throw new AppError(400, "GROUP_EXPIRED", "This group order has expired.");
+      }
+      if (group.status !== "OPEN") {
+        throw new AppError(
+          409,
+          "GROUP_LOCKED",
+          `Group order is ${group.status} and cannot be modified.`,
+        );
+      }
+      if (!group.restaurant.isOpen) {
+        throw new AppError(
+          400,
+          "RESTAURANT_CLOSED",
+          `${group.restaurant.name} is currently closed.`,
+        );
+      }
+
+      const participant = await resolveCallerParticipant(
+        group.id,
+        auth.user,
+        auth.participantToken,
+        tx,
+      );
+
+      const dish = await tx.dish.findUnique({ where: { id: input.dishId } });
+      if (!dish || dish.restaurantId !== group.restaurantId) {
+        throw badRequest(
+          `Dish ${input.dishId} does not belong to ${group.restaurant.name}.`,
+        );
+      }
+
+      // Enforce caller's guardrails if authenticated, and always enforce organizer's allergen/diet rules
+      const profileToCheck = auth.user ?? group.organizer;
+      const safety = evaluateDishGuardrails(dish, {
+        diet: profileToCheck.diet,
+        allergens: Array.from(
+          new Set([
+            ...group.organizer.allergens,
+            ...(auth.user?.allergens ?? []),
+          ]),
+        ),
+      });
+
+      if (!safety.safe) {
+        throw new AppError(
+          400,
+          "GUARDRAIL_VIOLATION",
+          `Cannot add ${dish.name}: ${safety.reasons.join("; ")}`,
+        );
+      }
+
+      const existing = await tx.groupOrderItem.findUnique({
+        where: {
+          groupOrderId_participantId_dishId: {
+            groupOrderId: group.id,
+            participantId: participant.id,
+            dishId: dish.id,
+          },
         },
       });
-    }
-  });
 
-  return getGroupOrderSummary(shareCode);
+      const nextQty = (existing?.quantity ?? 0) + input.quantity;
+      if (nextQty > 20) {
+        throw badRequest("Maximum quantity per dish per participant is 20");
+      }
+
+      if (existing) {
+        await tx.groupOrderItem.update({
+          where: { id: existing.id },
+          data: { quantity: nextQty },
+        });
+      } else {
+        await tx.groupOrderItem.create({
+          data: {
+            groupOrderId: group.id,
+            participantId: participant.id,
+            dishId: dish.id,
+            quantity: input.quantity,
+          },
+        });
+      }
+    },
+    { maxWait: 10000, timeout: 15000 },
+  );
+
+  return getGroupOrderSummary(shareCode, auth);
 }
 
 export async function updateGroupOrderItem(
@@ -369,44 +406,48 @@ export async function updateGroupOrderItem(
   quantity: number,
   auth: { user?: AuthenticatedUser; participantToken?: string },
 ) {
-  await prisma.$transaction(async (tx) => {
-    const group = await tx.groupOrder.findUnique({ where: { shareCode } });
-    if (!group) throw notFound("Group order session not found");
-    if (group.status !== "OPEN" || group.expiresAt <= new Date()) {
-      throw new AppError(
-        409,
-        "GROUP_LOCKED",
-        "Group order is locked or expired and cannot be modified.",
+  await prisma.$transaction(
+    async (tx) => {
+      const group = await tx.groupOrder.findUnique({ where: { shareCode } });
+      if (!group) throw notFound("Group order session not found");
+      if (group.status !== "OPEN" || group.expiresAt <= new Date()) {
+        throw new AppError(
+          409,
+          "GROUP_LOCKED",
+          "Group order is locked or expired and cannot be modified.",
+        );
+      }
+
+      const participant = await resolveCallerParticipant(
+        group.id,
+        auth.user,
+        auth.participantToken,
+        tx,
       );
-    }
 
-    const participant = await resolveCallerParticipant(
-      group.id,
-      auth.user,
-      auth.participantToken,
-    );
+      const item = await tx.groupOrderItem.findUnique({ where: { id: itemId } });
+      if (!item || item.groupOrderId !== group.id) {
+        throw notFound("Group order item not found");
+      }
 
-    const item = await tx.groupOrderItem.findUnique({ where: { id: itemId } });
-    if (!item || item.groupOrderId !== group.id) {
-      throw notFound("Group order item not found");
-    }
+      // Strict item ownership check
+      if (item.participantId !== participant.id) {
+        throw forbidden("You can only modify your own items in this group order.");
+      }
 
-    // Strict item ownership check
-    if (item.participantId !== participant.id) {
-      throw forbidden("You can only modify your own items in this group order.");
-    }
+      if (quantity === 0) {
+        await tx.groupOrderItem.delete({ where: { id: item.id } });
+      } else {
+        await tx.groupOrderItem.update({
+          where: { id: item.id },
+          data: { quantity },
+        });
+      }
+    },
+    { maxWait: 10000, timeout: 15000 },
+  );
 
-    if (quantity === 0) {
-      await tx.groupOrderItem.delete({ where: { id: item.id } });
-    } else {
-      await tx.groupOrderItem.update({
-        where: { id: item.id },
-        data: { quantity },
-      });
-    }
-  });
-
-  return getGroupOrderSummary(shareCode);
+  return getGroupOrderSummary(shareCode, auth);
 }
 
 export async function setGroupOrderLock(
@@ -606,7 +647,7 @@ export async function checkoutGroupOrder(
     });
 
     return createdOrder;
-  });
+  }, { maxWait: 10000, timeout: 15000 });
 
   await notifyOrderLifecycleTransition(order.id, "PLACED").catch(() => {});
   scheduleOrderLifecycleSimulation(order.id);

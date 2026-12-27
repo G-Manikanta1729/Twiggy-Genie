@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { detectIncompleteTrailingTable } from "../utils/sproutMenuText";
 
 function isSafeUrl(url: string): boolean {
   const trimmed = url.trim();
@@ -76,8 +77,18 @@ function splitTableRow(line: string): string[] {
     .map((c) => c.trim());
 }
 
-export function SafeMarkdown({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
+export function SafeMarkdown({
+  content,
+  isStreaming = false,
+}: {
+  content: string;
+  isStreaming?: boolean;
+}) {
+  const streamingSplit = isStreaming
+    ? detectIncompleteTrailingTable(content)
+    : { hasTrailingPartialTable: false, completedPrefix: content };
+  const effectiveContent = streamingSplit.completedPrefix;
+  const lines = effectiveContent.replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
 
@@ -162,8 +173,17 @@ export function SafeMarkdown({ content }: { content: string }) {
       continue;
     }
 
-    // Headings
-    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    // Horizontal rule
+    if (/^([-*_])\1{2,}$/.test(trimmed)) {
+      blocks.push(
+        <hr key={blocks.length} className="my-2 border-surface-border" />,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Headings (h1 - h4)
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
     if (headingMatch) {
       const level = headingMatch[1]!.length;
       const text = headingMatch[2]!;
@@ -171,8 +191,8 @@ export function SafeMarkdown({ content }: { content: string }) {
         <p
           key={blocks.length}
           className={`font-display font-bold text-ink-950 ${
-            level === 1 ? "text-sm" : "text-xs"
-          } mt-1.5 mb-0.5`}
+            level === 1 ? "text-sm" : level === 2 ? "text-[13px]" : "text-xs"
+          } mt-2 mb-0.5`}
         >
           {renderInline(text)}
         </p>,
@@ -195,34 +215,87 @@ export function SafeMarkdown({ content }: { content: string }) {
       continue;
     }
 
-    // Unordered list
+    // Unordered list (preserving nested bullet indentation)
     if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = [];
+      const items: Array<{ text: string; subItems: string[] }> = [];
+      let baseIndent: number | null = null;
       while (i < lines.length && /^[-*]\s+/.test((lines[i] ?? "").trim())) {
-        items.push((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""));
+        const rawLine = lines[i] ?? "";
+        const indent = rawLine.length - rawLine.trimStart().length;
+        const itemText = rawLine.trim().replace(/^[-*]\s+/, "");
+        if (baseIndent === null) {
+          baseIndent = indent;
+        }
+        if (indent > baseIndent && items.length > 0) {
+          items[items.length - 1]!.subItems.push(itemText);
+        } else {
+          items.push({ text: itemText, subItems: [] });
+        }
         i += 1;
       }
       blocks.push(
-        <ul key={blocks.length} className="my-1 list-disc space-y-0.5 pl-4">
+        <ul key={blocks.length} className="my-1 list-disc space-y-1 pl-4">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>
+              <span>{renderInline(item.text)}</span>
+              {item.subItems.length > 0 && (
+                <ul className="mt-0.5 list-[circle] space-y-0.5 pl-4 text-ink-600">
+                  {item.subItems.map((sub, sIdx) => (
+                    <li key={sIdx}>{renderInline(sub)}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
           ))}
         </ul>,
       );
       continue;
     }
 
-    // Ordered list
+    // Ordered list (supporting nested unordered sub-bullets cleanly)
     if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? "").trim())) {
-        items.push((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""));
-        i += 1;
+      const items: Array<{ text: string; subItems: string[] }> = [];
+      let baseIndent: number | null = null;
+      while (i < lines.length) {
+        const rawLine = lines[i] ?? "";
+        const curTrim = rawLine.trim();
+        const indent = rawLine.length - rawLine.trimStart().length;
+        if (/^\d+\.\s+/.test(curTrim)) {
+          if (baseIndent === null) baseIndent = indent;
+          items.push({
+            text: curTrim.replace(/^\d+\.\s+/, ""),
+            subItems: [],
+          });
+          i += 1;
+          continue;
+        }
+        if (
+          /^[-*]\s+/.test(curTrim) &&
+          baseIndent !== null &&
+          indent > baseIndent &&
+          items.length > 0
+        ) {
+          items[items.length - 1]!.subItems.push(
+            curTrim.replace(/^[-*]\s+/, ""),
+          );
+          i += 1;
+          continue;
+        }
+        break;
       }
       blocks.push(
-        <ol key={blocks.length} className="my-1 list-decimal space-y-0.5 pl-4">
+        <ol key={blocks.length} className="my-1 list-decimal space-y-1 pl-4">
           {items.map((item, idx) => (
-            <li key={idx}>{renderInline(item)}</li>
+            <li key={idx}>
+              <span>{renderInline(item.text)}</span>
+              {item.subItems.length > 0 && (
+                <ul className="mt-0.5 list-[circle] space-y-0.5 pl-4 text-ink-600">
+                  {item.subItems.map((sub, sIdx) => (
+                    <li key={sIdx}>{renderInline(sub)}</li>
+                  ))}
+                </ul>
+              )}
+            </li>
           ))}
         </ol>,
       );
@@ -238,5 +311,17 @@ export function SafeMarkdown({ content }: { content: string }) {
     i += 1;
   }
 
-  return <div className="space-y-1 text-xs">{blocks}</div>;
+  return (
+    <div className="space-y-1 text-xs">
+      {blocks}
+      {streamingSplit.hasTrailingPartialTable && (
+        <div
+          data-testid="streaming-table-placeholder"
+          className="mt-1 inline-flex items-center gap-1.5 rounded-lg border border-surface-border bg-surface-canvas px-2.5 py-1 text-[11px] font-medium text-ink-500"
+        >
+          Preparing comparison table...
+        </div>
+      )}
+    </div>
+  );
 }

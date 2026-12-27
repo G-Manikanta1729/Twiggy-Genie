@@ -18,17 +18,22 @@ async function resolvePollParticipant(
   user?: AuthenticatedUser,
   participantToken?: string,
 ) {
-  if (participantToken) {
-    const byToken = await prisma.groupParticipant.findFirst({
-      where: { groupOrderId, participantToken },
-    });
-    if (byToken) return byToken;
-  }
   if (user) {
     const byUser = await prisma.groupParticipant.findFirst({
       where: { groupOrderId, userId: user.id },
     });
     if (byUser) return byUser;
+  }
+  if (participantToken) {
+    const byToken = await prisma.groupParticipant.findFirst({
+      where: { groupOrderId, participantToken },
+    });
+    if (
+      byToken &&
+      (!user || byToken.userId === null || byToken.userId === user.id)
+    ) {
+      return byToken;
+    }
   }
   return null;
 }

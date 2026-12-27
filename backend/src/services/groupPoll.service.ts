@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import type { DietType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { AppError, badRequest, forbidden, notFound, unauthorized } from "../lib/errors";
@@ -9,17 +10,22 @@ async function resolveParticipant(
   user?: AuthenticatedUser,
   participantToken?: string,
 ) {
-  if (participantToken) {
-    const byToken = await prisma.groupParticipant.findFirst({
-      where: { groupOrderId, participantToken },
-    });
-    if (byToken) return byToken;
-  }
   if (user) {
     const byUser = await prisma.groupParticipant.findFirst({
       where: { groupOrderId, userId: user.id },
     });
     if (byUser) return byUser;
+  }
+  if (participantToken) {
+    const byToken = await prisma.groupParticipant.findFirst({
+      where: { groupOrderId, participantToken },
+    });
+    if (
+      byToken &&
+      (!user || byToken.userId === null || byToken.userId === user.id)
+    ) {
+      return byToken;
+    }
   }
   throw unauthorized("Join this group order first to participate in the poll.");
 }
@@ -177,24 +183,89 @@ export async function getGroupPollSummary(shareCode: string) {
   };
 }
 
+type PollOptionInput = {
+  label: string;
+  cuisine?: string;
+  restaurantId?: string;
+  dietFocus?: DietType;
+  maxBudget?: number;
+  spiceLevel?: number;
+};
+
+async function buildDefaultPollOptions(
+  organizerCity: string,
+  groupRestaurant: { id: string; name: string; cuisine: string },
+  existingLabels: Set<string> = new Set(),
+): Promise<PollOptionInput[]> {
+  const openRests = await prisma.restaurant.findMany({
+    where: {
+      city: { equals: organizerCity, mode: "insensitive" },
+      isOpen: true,
+    },
+    orderBy: { rating: "desc" },
+    take: 15,
+    select: { id: true, name: true, cuisine: true },
+  });
+
+  const options: PollOptionInput[] = [];
+  const seenCuisines = new Set<string>();
+  const seenRestaurants = new Set<string>();
+
+  for (const r of openRests) {
+    const label = `${r.cuisine} (${r.name})`;
+    if (!seenCuisines.has(r.cuisine) && !existingLabels.has(label)) {
+      seenCuisines.add(r.cuisine);
+      seenRestaurants.add(r.id);
+      existingLabels.add(label);
+      options.push({
+        label,
+        cuisine: r.cuisine,
+        restaurantId: r.id,
+      });
+    }
+    if (options.length >= 3) break;
+  }
+
+  // Fallback: ensure at least 2 valid options even if city only has one cuisine
+  if (options.length + existingLabels.size < 2) {
+    const pool = [groupRestaurant, ...openRests];
+    for (const r of pool) {
+      const label = `${r.cuisine} (${r.name})`;
+      if (!seenRestaurants.has(r.id) && !existingLabels.has(label)) {
+        seenRestaurants.add(r.id);
+        existingLabels.add(label);
+        options.push({
+          label,
+          cuisine: r.cuisine,
+          restaurantId: r.id,
+        });
+      }
+      if (options.length + existingLabels.size >= 3) break;
+    }
+  }
+
+  return options;
+}
+
 export async function startGroupPoll(
   shareCode: string,
   organizer: AuthenticatedUser,
   input: {
     title?: string;
-    options?: Array<{
-      label: string;
-      cuisine?: string;
-      restaurantId?: string;
-      dietFocus?: DietType;
-      maxBudget?: number;
-      spiceLevel?: number;
-    }>;
+    options?: PollOptionInput[];
   },
 ) {
   const group = await prisma.groupOrder.findUnique({
     where: { shareCode },
-    include: { poll: true },
+    include: {
+      restaurant: { select: { id: true, name: true, cuisine: true } },
+      participants: true,
+      poll: {
+        include: {
+          options: true,
+        },
+      },
+    },
   });
 
   if (!group) throw notFound("Group order session not found");
@@ -208,59 +279,126 @@ export async function startGroupPoll(
       `Cannot start poll when group order is ${group.status}.`,
     );
   }
+
+  const ensureOrganizerParticipant = async () => {
+    const hasOrgParticipant = group.participants.some(
+      (p) => p.isOrganizer && p.userId === organizer.id,
+    );
+    if (!hasOrgParticipant) {
+      await prisma.groupParticipant.create({
+        data: {
+          groupOrderId: group.id,
+          userId: organizer.id,
+          displayName: organizer.name,
+          participantToken: crypto.randomBytes(18).toString("base64url"),
+          isOrganizer: true,
+        },
+      });
+    }
+  };
+
+  // Existing poll handling: resume active poll safely, repair incomplete metadata without wiping data
   if (group.poll) {
-    throw new AppError(409, "POLL_EXISTS", "A dining poll already exists for this group.");
+    if (group.poll.status === "FINALIZED" || group.poll.status === "CLOSED") {
+      throw new AppError(
+        409,
+        "POLL_ALREADY_FINALIZED",
+        "This dining poll is already finalized. Use Reopen Poll if you want to make changes.",
+      );
+    }
+
+    await ensureOrganizerParticipant();
+
+    const existingLabels = new Set(group.poll.options.map((o) => o.label));
+    const missingOptions =
+      group.poll.options.length < 2
+        ? await buildDefaultPollOptions(
+            organizer.city,
+            group.restaurant,
+            existingLabels,
+          )
+        : [];
+
+    if (
+      missingOptions.length > 0 ||
+      !group.poll.selectedRestaurantId ||
+      !group.poll.selectedCuisine
+    ) {
+      await prisma.groupPoll.update({
+        where: { id: group.poll.id },
+        data: {
+          ...(group.poll.selectedRestaurantId
+            ? {}
+            : { selectedRestaurantId: group.restaurantId }),
+          ...(group.poll.selectedCuisine
+            ? {}
+            : { selectedCuisine: group.restaurant.cuisine }),
+          ...(missingOptions.length > 0
+            ? {
+                options: {
+                  create: missingOptions.map((o) => ({
+                    label: o.label.trim(),
+                    cuisine: o.cuisine ?? null,
+                    restaurantId: o.restaurantId ?? null,
+                    dietFocus: o.dietFocus ?? null,
+                    maxBudget: o.maxBudget ?? null,
+                    spiceLevel: o.spiceLevel ?? null,
+                  })),
+                },
+              }
+            : {}),
+        },
+      });
+    }
+
+    const summary = await getGroupPollSummary(shareCode);
+    return { ...summary, resumed: true };
   }
 
   let optionRows = input.options ?? [];
   if (optionRows.length < 2) {
-    // Derive real cuisine choices from open restaurants in organizer's city
-    const openRests = await prisma.restaurant.findMany({
-      where: {
-        city: { equals: organizer.city, mode: "insensitive" },
-        isOpen: true,
-      },
-      orderBy: { rating: "desc" },
-      take: 15,
-      select: { id: true, name: true, cuisine: true },
-    });
-    const seenCuisines = new Set<string>();
-    optionRows = [];
-    for (const r of openRests) {
-      if (!seenCuisines.has(r.cuisine)) {
-        seenCuisines.add(r.cuisine);
-        optionRows.push({
-          label: `${r.cuisine} (${r.name})`,
-          cuisine: r.cuisine,
-          restaurantId: r.id,
-        });
-      }
-      if (optionRows.length >= 3) break;
-    }
+    optionRows = await buildDefaultPollOptions(organizer.city, group.restaurant);
   }
 
   if (optionRows.length < 2) {
     throw badRequest("At least 2 poll options are required.");
   }
 
-  await prisma.groupPoll.create({
-    data: {
-      groupOrderId: group.id,
-      title: input.title?.trim() || "What should our group eat?",
-      options: {
-        create: optionRows.map((o) => ({
-          label: o.label.trim(),
-          cuisine: o.cuisine ?? null,
-          restaurantId: o.restaurantId ?? null,
-          dietFocus: o.dietFocus ?? null,
-          maxBudget: o.maxBudget ?? null,
-          spiceLevel: o.spiceLevel ?? null,
-        })),
-      },
-    },
-  });
+  await ensureOrganizerParticipant();
 
-  return getGroupPollSummary(shareCode);
+  try {
+    await prisma.groupPoll.create({
+      data: {
+        groupOrderId: group.id,
+        title: input.title?.trim() || "What should our group eat?",
+        selectedRestaurantId: group.restaurantId,
+        selectedCuisine: group.restaurant.cuisine,
+        options: {
+          create: optionRows.map((o) => ({
+            label: o.label.trim(),
+            cuisine: o.cuisine ?? null,
+            restaurantId: o.restaurantId ?? null,
+            dietFocus: o.dietFocus ?? null,
+            maxBudget: o.maxBudget ?? null,
+            spiceLevel: o.spiceLevel ?? null,
+          })),
+        },
+      },
+    });
+  } catch (err) {
+    const isUniqueConflict =
+      typeof err === "object" &&
+      err !== null &&
+      "code" in err &&
+      (err as { code?: string }).code === "P2002";
+    if (!isUniqueConflict) throw err;
+
+    const summary = await getGroupPollSummary(shareCode);
+    return { ...summary, resumed: true };
+  }
+
+  const summary = await getGroupPollSummary(shareCode);
+  return { ...summary, resumed: false };
 }
 
 export async function voteGroupPoll(
