@@ -20,6 +20,17 @@ The same commerce logic, database, and server-side guardrails power three interf
 
 > **Evaluators:** Never use or share personal credentials. Generate an isolated evaluation JWT for API or MCP testing via `POST /api/eval/token` with `{ "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500 }`.
 
+### Demo / Evaluator Test Login
+
+| Field | Value |
+| --- | --- |
+| **Login URL** | https://twiggy-genie-pied-nine.vercel.app/login |
+| **Email** | `twiggy.demo.a3cbb752@example.com` |
+| **Password** | `TgDemo!_9EFi31iUwlV` |
+| **Profile** | Vegetarian (`veg`), Peanut allergy (`peanut`), Bengaluru, ₹500 budget |
+
+> **Warning:** This is a **shared public demo account** with standard non-admin user privileges. Do **not** store personal, financial, or sensitive information in this account, and avoid deleting or modifying shared data unexpectedly during evaluation. (Contains one sample veg, peanut-free order so evaluators can immediately try preference-memory prompts like *"Order my usual from Biryani Express 31"*.)
+
 ---
 
 ## System Architecture
@@ -333,7 +344,8 @@ npm run eval -- --all                            # All 40 supplied intents
   - Exact provider billing costs are not emitted by streaming SSE responses and are explicitly reported as unavailable.
   - Free-tier LLM rate limits can trigger sequential failover or retry pacing, increasing tail latency.
   - Android Chrome voice-to-text fixes (`frontend/src/utils/sproutVoice.ts`) were verified via automated unit tests and Playwright mobile simulation; physical Android handset testing remains pending.
-  - G2 Preference Memory (`sproutAdvanced.service.ts`) and the Weather-Aware Smart Picks insight line (`recommendations.service.ts`, `ContextualRecommendations.tsx`) are verified locally via automated tests/builds and will go live upon the next deployment.
+  - **G2 Preference Memory (`sproutAdvanced.service.ts`):** **Live / Deployed** — verified on production (`smart_reorder_assistant` with `restaurantQuery`, `preferenceMemory`, `get_order_history`, price/safety/budget revalidation, `preview_order` required, no automatic order placement). *(Note: the saved 40-intent evaluation report reflects the pre-G2/pre-weather deployment and does not test these additions.)*
+  - **Weather-Aware Smart Picks (`recommendations.service.ts`, `ContextualRecommendations.tsx`):** **Live / Deployed** — code verified live on both Vercel frontend (`weatherInsight` in bundle) and Render backend (`weatherInsight` & `weatherLocationSource` in `/api/recommendations/contextual`). Graceful fallback verified live (`4` picks per city across all 6 cities). At the time of production verification, Open-Meteo returned `weatherStatus: "unavailable"` from Render, so live weather-insight banner rendering was not observed on production in that run. *(Note: the saved 40-intent evaluation report reflects the pre-G2/pre-weather deployment and does not test these additions.)*
 - **AI Usage Disclosure:** Twiggy Genie uses **Groq** (`openai/gpt-oss-20b` + `whisper-large-v3-turbo`), **Google Gemini** (`gemini-2.5-flash`), and **OpenRouter** (`openrouter/free` / `*:free` only) via strict sequential failover. No paid-only dependencies are required. AI coding assistance was used during development, debugging, test generation, and documentation review, with all code and metrics verified against live repository execution.
 
 ---
