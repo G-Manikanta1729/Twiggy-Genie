@@ -19,6 +19,10 @@ export const updateCartItemSchema = z.object({
     .max(20, "Maximum 20 units per dish"),
 });
 
+export const previewOrderSchema = z.object({
+  addressId: z.string().trim().min(1).max(64).optional(),
+});
+
 export const placeOrderSchema = z.object({
   confirmationId: z
     .string()
@@ -35,5 +39,6 @@ export const cancelOrderSchema = z.object({
 
 export type AddCartItemInput = z.infer<typeof addCartItemSchema>;
 export type UpdateCartItemInput = z.infer<typeof updateCartItemSchema>;
+export type PreviewOrderInput = z.infer<typeof previewOrderSchema>;
 export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;
 export type CancelOrderInput = z.infer<typeof cancelOrderSchema>;

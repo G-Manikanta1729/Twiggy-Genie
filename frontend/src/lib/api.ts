@@ -250,9 +250,10 @@ export const cartApi = {
 };
 
 export const orderApi = {
-  preview: () =>
+  preview: (addressId?: string) =>
     request<{ preview: OrderPreview }>("/api/orders/preview", {
       method: "POST",
+      body: JSON.stringify(addressId ? { addressId } : {}),
     }),
 
   place: (data: {
@@ -265,7 +266,8 @@ export const orderApi = {
       body: JSON.stringify(data),
     }),
 
-  list: () => request<{ orders: Order[] }>("/api/orders"),
+  list: () =>
+    request<{ orders: Order[]; fastForwardEnabled?: boolean }>("/api/orders"),
 
   get: (id: string) =>
     request<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}`),
@@ -274,6 +276,11 @@ export const orderApi = {
     request<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
       body: JSON.stringify({ reason }),
+    }),
+
+  advance: (id: string) =>
+    request<{ order: Order }>(`/api/orders/${encodeURIComponent(id)}/advance`, {
+      method: "POST",
     }),
 };
 

@@ -35,6 +35,40 @@ export interface EtaEstimate {
   etaSource: "haversine_gps" | "city_fallback_no_gps";
 }
 
+export interface LifecycleDelaysMs {
+  acceptMs: number;
+  preparingMs: number;
+  outForDeliveryMs: number;
+  deliveredMs: number;
+}
+
+const MS_PER_MINUTE = 60_000;
+
+/**
+ * Derives cumulative lifecycle simulation delays from the order's actual prep and travel estimates.
+ * - PLACED -> ACCEPTED: short acknowledgement (1 min for typical orders)
+ * - ACCEPTED -> PREPARING: kitchen start (2 min for typical orders)
+ * - PREPARING -> OUT_FOR_DELIVERY: matches prepMinutes
+ * - OUT_FOR_DELIVERY -> DELIVERED: matches prepMinutes + travelMinutes (etaMinutes)
+ */
+export function computeOrderLifecycleDelays(eta: {
+  prepMinutes: number;
+  travelMinutes: number;
+}): LifecycleDelaysMs {
+  const prepMs = Math.max(1_000, Math.round(eta.prepMinutes * MS_PER_MINUTE));
+  const travelMs = Math.max(1_000, Math.round(eta.travelMinutes * MS_PER_MINUTE));
+
+  const acceptMs = Math.min(60_000, Math.max(1_000, Math.floor(prepMs * 0.2)));
+  const preparingMs = Math.min(
+    120_000,
+    Math.max(acceptMs + 1_000, Math.floor(prepMs * 0.4)),
+  );
+  const outForDeliveryMs = Math.max(preparingMs + 1_000, prepMs);
+  const deliveredMs = outForDeliveryMs + travelMs;
+
+  return { acceptMs, preparingMs, outForDeliveryMs, deliveredMs };
+}
+
 export function calculateDeliveryEta(input: {
   prepMinutes: number;
   restaurantLat: number;
@@ -45,6 +79,10 @@ export function calculateDeliveryEta(input: {
   const { prepMinutes, restaurantLat, restaurantLng, userLat, userLng } = input;
 
   if (
+    typeof restaurantLat === "number" &&
+    typeof restaurantLng === "number" &&
+    Number.isFinite(restaurantLat) &&
+    Number.isFinite(restaurantLng) &&
     typeof userLat === "number" &&
     typeof userLng === "number" &&
     Number.isFinite(userLat) &&

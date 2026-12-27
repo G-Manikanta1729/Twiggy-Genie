@@ -78,12 +78,13 @@ export function CartDrawer() {
     }
   }
 
-  async function handlePreviewOrder() {
+  async function handlePreviewOrder(overrideAddressId?: string) {
     setPreviewing(true);
     setError(null);
     setHighValueChecked(false);
+    const addrId = overrideAddressId ?? (activeAddressId || undefined);
     try {
-      const res = await orderApi.preview();
+      const res = await orderApi.preview(addrId);
       setPreview(res.preview);
     } catch (err) {
       setError(
@@ -248,8 +249,16 @@ export function CartDrawer() {
               <div className="rounded-2xl border border-surface-border bg-surface-canvas p-3.5 text-xs text-ink-700">
                 <div className="flex items-center gap-2 font-semibold text-ink-900">
                   <Clock className="h-3.5 w-3.5 text-sprout-600" />
-                  <span>Estimated delivery: {preview.eta.etaMinutes} mins</span>
+                  <span>Estimated delivery: {preview.eta.etaMinutes} min</span>
                 </div>
+                <p className="mt-0.5 text-[11px] text-ink-500">
+                  {preview.eta.prepMinutes}m prep + {preview.eta.travelMinutes}m
+                  travel ·{" "}
+                  {preview.eta.etaSource === "haversine_gps" &&
+                  preview.eta.distanceKm !== null
+                    ? `${preview.eta.distanceKm} km from saved address`
+                    : "City-level estimate (no GPS coordinates)"}
+                </p>
                 {preview.deliveryAddress && (
                   <p className="mt-1 text-[11px] text-ink-500">
                     Delivering to: {preview.deliveryAddress}
@@ -291,7 +300,11 @@ export function CartDrawer() {
                 {addresses.length > 0 ? (
                   <select
                     value={activeAddressId}
-                    onChange={(e) => setSelectedAddressId(e.target.value)}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedAddressId(nextId);
+                      void handlePreviewOrder(nextId);
+                    }}
                     aria-label="Select delivery address"
                     className="mt-2 w-full rounded-xl border border-surface-border bg-white px-3 py-2 text-xs font-medium text-ink-900"
                   >
@@ -506,6 +519,18 @@ export function CartDrawer() {
                       {cart.deliveryFee === 0 ? "FREE" : `₹${cart.deliveryFee}`}
                     </span>
                   </div>
+                  {cart.eta && (
+                    <div className="flex justify-between gap-2 text-ink-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3 text-sprout-600" />
+                        ETA ({cart.eta.prepMinutes}m prep +{" "}
+                        {cart.eta.travelMinutes}m travel)
+                      </span>
+                      <span className="font-semibold text-ink-700">
+                        {cart.eta.etaMinutes} min
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-sm font-extrabold text-ink-950">
                     <span>Total</span>
                     <span>₹{cart.totalAmount}</span>
@@ -523,7 +548,7 @@ export function CartDrawer() {
                   <button
                     type="button"
                     disabled={previewing || !cart.withinBudget}
-                    onClick={handlePreviewOrder}
+                    onClick={() => void handlePreviewOrder()}
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-sprout-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-sprout-700 disabled:opacity-60"
                   >
                     {previewing ? (

@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { app } from "../src/app";
+import { executeMcpTool } from "../src/mcp/tools";
 import { prisma } from "../src/lib/prisma";
 
 let server: Server;
@@ -314,5 +315,173 @@ describe("Feature 3 — Cart, Order Confirmation & Lifecycle", () => {
       token,
     });
     assert.equal((adv4.data.order as Record<string, unknown>).status, "DELIVERED");
+  });
+
+  it("enforces cancel_order (MCP & REST) rules across all lifecycle states and records cancellation metadata atomically", async () => {
+    const safeDish = await prisma.dish.findFirst({
+      where: {
+        restaurantId: "R001",
+        vegType: "veg",
+        price: { lte: 400 },
+      },
+    });
+    assert.ok(safeDish);
+
+    const token = await createEvalToken({
+      diet: "veg",
+      allergens: [],
+      city: "Bengaluru",
+      budget: 2000,
+    });
+    const meRes = await api("/api/auth/me", { token });
+    const userId = (meRes.data.user as { id: string }).id;
+    const authUser = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+
+    async function placeFreshOrder(): Promise<string> {
+      const addRes = await api("/api/cart/items", {
+        method: "POST",
+        token,
+        body: { dishId: safeDish!.id, quantity: 1 },
+      });
+      assert.equal(addRes.status, 200);
+      const prevRes = await api("/api/orders/preview", { method: "POST", token });
+      assert.equal(prevRes.status, 200);
+      const confirmationId = (prevRes.data.preview as { confirmationId: string })
+        .confirmationId;
+      const placeRes = await api("/api/orders", {
+        method: "POST",
+        token,
+        body: { confirmationId },
+      });
+      assert.equal(placeRes.status, 201);
+      return (placeRes.data.order as { id: string }).id;
+    }
+
+    // 1. Successful cancellation in PLACED via MCP cancel_order
+    const placedOrderId = await placeFreshOrder();
+    const cancelPlaced = await executeMcpTool(authUser, "cancel_order", {
+      orderId: placedOrderId,
+      reason: "Changed my mind",
+    });
+    assert.equal(cancelPlaced.ok, true);
+    const cancelledPlaced = (
+      cancelPlaced.data as {
+        order: { status: string; cancelledAt: string | Date | null; cancellationReason: string | null };
+      }
+    ).order;
+    assert.equal(cancelledPlaced.status, "CANCELLED");
+    assert.ok(cancelledPlaced.cancelledAt);
+    assert.equal(cancelledPlaced.cancellationReason, "Changed my mind");
+
+    // Duplicate cancel on already CANCELLED order rejected with INVALID_ORDER_STATE
+    const repeatCancel = await executeMcpTool(authUser, "cancel_order", {
+      orderId: placedOrderId,
+    });
+    assert.equal(repeatCancel.ok, false);
+    assert.equal(repeatCancel.error, "INVALID_ORDER_STATE");
+
+    // Cannot advance a CANCELLED order (simulates late transition safety)
+    const advanceCancelled = await api(`/api/orders/${placedOrderId}/advance`, {
+      method: "POST",
+      token,
+    });
+    assert.equal(advanceCancelled.status, 409);
+    assert.equal(
+      (advanceCancelled.data.error as { code: string }).code,
+      "INVALID_ORDER_STATE",
+    );
+
+    // 2. Successful cancellation in ACCEPTED via MCP cancel_order (with default reason for blank string)
+    const acceptedOrderId = await placeFreshOrder();
+    const toAccepted = await api(`/api/orders/${acceptedOrderId}/advance`, {
+      method: "POST",
+      token,
+    });
+    assert.equal((toAccepted.data.order as { status: string }).status, "ACCEPTED");
+
+    const cancelAccepted = await executeMcpTool(authUser, "cancel_order", {
+      orderId: acceptedOrderId,
+      reason: "   ",
+    });
+    assert.equal(cancelAccepted.ok, true);
+    const cancelledAccepted = (
+      cancelAccepted.data as {
+        order: { status: string; cancelledAt: string | Date | null; cancellationReason: string | null };
+      }
+    ).order;
+    assert.equal(cancelledAccepted.status, "CANCELLED");
+    assert.ok(cancelledAccepted.cancelledAt);
+    assert.equal(cancelledAccepted.cancellationReason, "Cancelled by customer");
+
+    // Verify DB persists CANCELLED and cleared timers do not overwrite it
+    const acceptedAfter = await prisma.order.findUniqueOrThrow({
+      where: { id: acceptedOrderId },
+    });
+    assert.equal(acceptedAfter.status, "CANCELLED");
+    assert.ok(acceptedAfter.cancelledAt);
+
+    // 3. Rejection in PREPARING, OUT_FOR_DELIVERY, and DELIVERED
+    const nonCancelOrderId = await placeFreshOrder();
+    for (const expectedStatus of [
+      "ACCEPTED",
+      "PREPARING",
+      "OUT_FOR_DELIVERY",
+      "DELIVERED",
+    ] as const) {
+      const adv = await api(`/api/orders/${nonCancelOrderId}/advance`, {
+        method: "POST",
+        token,
+      });
+      assert.equal(adv.status, 200);
+      assert.equal((adv.data.order as { status: string }).status, expectedStatus);
+
+      if (expectedStatus !== "ACCEPTED") {
+        // MCP tool rejects with INVALID_ORDER_STATE
+        const mcpCancel = await executeMcpTool(authUser, "cancel_order", {
+          orderId: nonCancelOrderId,
+          reason: "Too late",
+        });
+        assert.equal(mcpCancel.ok, false);
+        assert.equal(mcpCancel.error, "INVALID_ORDER_STATE");
+
+        // REST endpoint also rejects with 409 INVALID_ORDER_STATE
+        const restCancel = await api(`/api/orders/${nonCancelOrderId}/cancel`, {
+          method: "POST",
+          token,
+          body: { reason: "Too late" },
+        });
+        assert.equal(restCancel.status, 409);
+        assert.equal(
+          (restCancel.data.error as { code: string }).code,
+          "INVALID_ORDER_STATE",
+        );
+
+        const unchanged = await prisma.order.findUniqueOrThrow({
+          where: { id: nonCancelOrderId },
+        });
+        assert.equal(unchanged.status, expectedStatus);
+        assert.equal(unchanged.cancelledAt, null);
+        assert.equal(unchanged.cancellationReason, null);
+      }
+    }
+
+    // 4. Race condition: concurrent cancel vs cancel permits exactly one winner
+    const raceOrderId = await placeFreshOrder();
+    const [race1, race2] = await Promise.all([
+      executeMcpTool(authUser, "cancel_order", {
+        orderId: raceOrderId,
+        reason: "Cancel A",
+      }),
+      executeMcpTool(authUser, "cancel_order", {
+        orderId: raceOrderId,
+        reason: "Cancel B",
+      }),
+    ]);
+    const wins = [race1, race2].filter((r) => r.ok).length;
+    const losses = [race1, race2].filter(
+      (r) => !r.ok && r.error === "INVALID_ORDER_STATE",
+    ).length;
+    assert.equal(wins, 1);
+    assert.equal(losses, 1);
   });
 });

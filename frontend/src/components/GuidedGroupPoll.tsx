@@ -86,6 +86,7 @@ export function GuidedGroupPoll({
   const [state, setState] = useState<GuidedPollStateResponse | null>(null);
   const [stage, setStage] = useState<PollStageId>("members");
   const [initialLoading, setInitialLoading] = useState(hasJoined);
+  const [syncing, setSyncing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -109,6 +110,7 @@ export function GuidedGroupPoll({
 
   const selectionQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const startingPollRef = useRef(false);
+  const stateVersionRef = useRef(0);
   const hydratedPollKeyRef = useRef<string | null>(null);
   const stateRef = useRef<GuidedPollStateResponse | null>(null);
   useEffect(() => {
@@ -117,13 +119,25 @@ export function GuidedGroupPoll({
   const pollId = state?.poll?.id ?? null;
 
   const loadState = useCallback(
-    async (surfaceError = false): Promise<GuidedPollStateResponse | null> => {
+    async (
+      surfaceError = false,
+      manualSync = false,
+    ): Promise<GuidedPollStateResponse | null> => {
       if (!hasJoined) {
         setInitialLoading(false);
         return null;
       }
+      // Do not overwrite pending local selection mutations during automatic background polling
+      if (!manualSync && selectionQueueRef.current.size > 0) {
+        return stateRef.current;
+      }
+      const reqVersion = ++stateVersionRef.current;
       try {
         const res = await guidedPollApi.getState(shareCode, participantToken);
+        // Discard stale responses superseded by a newer mutation or sync
+        if (reqVersion < stateVersionRef.current) {
+          return stateRef.current;
+        }
         setState(res);
         setError((prev) =>
           prev && prev.includes("load group dining poll") ? null : prev,
@@ -189,7 +203,7 @@ export function GuidedGroupPoll({
     const interval = window.setInterval(() => {
       void loadState();
     }, 5000);
-    return () => {
+  return () => {
       window.clearTimeout(t);
       window.clearInterval(interval);
     };
@@ -223,12 +237,12 @@ export function GuidedGroupPoll({
       const t = window.setTimeout(() => {
         void loadDishes();
       }, 0);
-      return () => window.clearTimeout(t);
+  return () => window.clearTimeout(t);
     }
   }, [stage, pollId, loadDishes]);
 
   if (!hasJoined) {
-    return (
+  return (
       <section className="rounded-3xl border border-surface-border bg-white p-5 shadow-card text-xs text-ink-600">
         Join this group order above to participate in the interactive Group
         Dining Poll.
@@ -308,6 +322,7 @@ export function GuidedGroupPoll({
         },
         participantToken,
       );
+      stateVersionRef.current += 1;
       setState(res);
       if (complete) {
         setSuccessMsg("Preferences completed! Now discover safe dishes.");
@@ -388,8 +403,10 @@ export function GuidedGroupPoll({
             { dishId, quantity },
             participantToken,
           );
+          stateVersionRef.current += 1;
           setState(res);
         } catch (err) {
+          stateVersionRef.current += 1;
           setState(snapshot);
           setError(
             err instanceof ApiError
@@ -405,6 +422,31 @@ export function GuidedGroupPoll({
       });
 
     selectionQueueRef.current.set(dishId, run);
+  }
+
+  async function handleManualSync() {
+    if (syncing) return;
+    setSyncing(true);
+    setError(null);
+    try {
+      if (selectionQueueRef.current.size > 0) {
+        await Promise.all(
+          Array.from(selectionQueueRef.current.values()).map((p) =>
+            p.catch(() => {}),
+          ),
+        );
+      }
+      const latest = await loadState(true, true);
+      await onCartUpdated().catch(() => {});
+      if (stage === "discover" && latest?.poll) {
+        await loadDishes();
+      }
+      if (latest) {
+        setSuccessMsg("Poll synced with latest group updates.");
+      }
+    } finally {
+      setSyncing(false);
+    }
   }
 
   return (
@@ -426,11 +468,14 @@ export function GuidedGroupPoll({
 
         <button
           type="button"
-          onClick={() => void loadState(true)}
-          className="inline-flex items-center gap-1 rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 hover:bg-surface-canvas"
+          disabled={syncing}
+          onClick={() => void handleManualSync()}
+          className="inline-flex items-center gap-1 rounded-xl border border-surface-border bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 hover:bg-surface-canvas disabled:opacity-60"
         >
-          <RefreshCw className="h-3.5 w-3.5" />
-          Sync
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-sprout-600" : ""}`}
+          />
+          {syncing ? "Syncing..." : "Sync"}
         </button>
       </div>
 
@@ -439,7 +484,7 @@ export function GuidedGroupPoll({
         <div className="mt-4 flex gap-1.5 overflow-x-auto pb-2">
           {STAGES.map((s) => {
             const active = stage === s.id;
-            return (
+  return (
               <button
                 key={s.id}
                 type="button"
@@ -570,7 +615,7 @@ export function GuidedGroupPoll({
               <div className="flex flex-wrap gap-2">
                 {CUISINE_OPTIONS.map((c) => {
                   const selected = cuisines.includes(c);
-                  return (
+  return (
                     <button
                       key={c}
                       type="button"
@@ -756,7 +801,7 @@ export function GuidedGroupPoll({
               {dishes.map((d) => {
                 const img = resolveDishImage(d.id, d.name);
                 const selected = mySelections.find((s) => s.dishId === d.id);
-                return (
+  return (
                   <div
                     key={d.id}
                     className={`flex items-center justify-between gap-3 rounded-2xl border p-3 text-xs ${
@@ -930,6 +975,7 @@ export function GuidedGroupPoll({
                       shareCode,
                       participantToken,
                     );
+                    stateVersionRef.current += 1;
                     setState(res);
                     setSuccessMsg("Your dish selections are marked Completed!");
                     if (isOrganizer) setStage("analysis");
@@ -1001,6 +1047,7 @@ export function GuidedGroupPoll({
                   setError(null);
                   try {
                     const res = await guidedPollApi.analyze(shareCode);
+                    stateVersionRef.current += 1;
                     setState(res);
                   } catch (err) {
                     setError(
@@ -1057,7 +1104,7 @@ export function GuidedGroupPoll({
                       const isApproved = approvedRecs.some(
                         (a) => a.dishId === rec.dishId,
                       );
-                      return (
+  return (
                         <div
                           key={rec.dishId}
                           className="flex items-center justify-between gap-2 rounded-2xl border border-surface-border bg-white p-3 text-xs"
@@ -1086,6 +1133,7 @@ export function GuidedGroupPoll({
                                         approved: !isApproved,
                                       },
                                     );
+                                  stateVersionRef.current += 1;
                                   setState(res);
                                 } catch (err) {
                                   setError(
@@ -1227,6 +1275,7 @@ export function GuidedGroupPoll({
                       setError(null);
                       try {
                         const res = await guidedPollApi.reopen(shareCode);
+                        stateVersionRef.current += 1;
                         setState(res);
                         setConfirmReopen(false);
                         setSuccessMsg("Poll reopened! Participants can update choices.");

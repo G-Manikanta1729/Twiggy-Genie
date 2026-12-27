@@ -1,9 +1,18 @@
 import type { OrderStatus } from "@prisma/client";
+import { env } from "../config/env";
 import { prisma } from "../lib/prisma";
 import { AppError, badRequest, notFound } from "../lib/errors";
-import { calculateDeliveryEta } from "../lib/geo";
+import {
+  calculateDeliveryEta,
+  computeOrderLifecycleDelays,
+  type EtaEstimate,
+} from "../lib/geo";
 import type { AuthenticatedUser } from "../middleware/auth";
-import type { CancelOrderInput, PlaceOrderInput } from "../schemas/cart.schema";
+import type {
+  CancelOrderInput,
+  PlaceOrderInput,
+  PreviewOrderInput,
+} from "../schemas/cart.schema";
 import { calculateDeliveryFee, computeCartHash } from "./cart.service";
 import { evaluateDishGuardrails } from "./guardrails.service";
 import { notifyOrderLifecycleTransition } from "./notifications.service";
@@ -20,16 +29,62 @@ const NEXT_STATUS: Partial<Record<OrderStatus, OrderStatus>> = {
   OUT_FOR_DELIVERY: "DELIVERED",
 };
 
-export function scheduleOrderLifecycleSimulation(orderId: string): void {
+const scheduledOrderTimers = new Map<string, Set<NodeJS.Timeout>>();
+
+export function clearOrderLifecycleTimers(orderId: string): void {
+  const timers = scheduledOrderTimers.get(orderId);
+  if (!timers) return;
+  for (const timer of timers) {
+    clearTimeout(timer);
+  }
+  scheduledOrderTimers.delete(orderId);
+}
+
+export function isOrderFastForwardEnabled(): boolean {
+  const flag = process.env.ENABLE_ORDER_FAST_FORWARD?.trim().toLowerCase();
+  if (flag === "false") return false;
+  if (process.env.NODE_ENV === "production" || env.NODE_ENV === "production") {
+    return false;
+  }
+  if (flag === "true") {
+    return true;
+  }
+  return (
+    process.env.NODE_ENV === "test" ||
+    Boolean(process.env.NODE_TEST_CONTEXT)
+  );
+}
+
+export function scheduleOrderLifecycleSimulation(
+  orderId: string,
+  eta?: Pick<EtaEstimate, "prepMinutes" | "travelMinutes">,
+): void {
+  clearOrderLifecycleTimers(orderId);
+
+  const delays = computeOrderLifecycleDelays(
+    eta ?? { prepMinutes: 15, travelMinutes: 18 },
+  );
+
   const steps: Array<{ delayMs: number; from: OrderStatus; to: OrderStatus }> = [
-    { delayMs: 5000, from: "PLACED", to: "ACCEPTED" },
-    { delayMs: 12000, from: "ACCEPTED", to: "PREPARING" },
-    { delayMs: 20000, from: "PREPARING", to: "OUT_FOR_DELIVERY" },
-    { delayMs: 30000, from: "OUT_FOR_DELIVERY", to: "DELIVERED" },
+    { delayMs: delays.acceptMs, from: "PLACED", to: "ACCEPTED" },
+    { delayMs: delays.preparingMs, from: "ACCEPTED", to: "PREPARING" },
+    {
+      delayMs: delays.outForDeliveryMs,
+      from: "PREPARING",
+      to: "OUT_FOR_DELIVERY",
+    },
+    { delayMs: delays.deliveredMs, from: "OUT_FOR_DELIVERY", to: "DELIVERED" },
   ];
+
+  const timerSet = new Set<NodeJS.Timeout>();
+  scheduledOrderTimers.set(orderId, timerSet);
 
   for (const step of steps) {
     const timer = setTimeout(async () => {
+      timerSet.delete(timer);
+      if (timerSet.size === 0 && scheduledOrderTimers.get(orderId) === timerSet) {
+        scheduledOrderTimers.delete(orderId);
+      }
       try {
         const now = new Date();
         const timestampField =
@@ -46,6 +101,9 @@ export function scheduleOrderLifecycleSimulation(orderId: string): void {
           data: { status: step.to, ...timestampField },
         });
         if (updated.count > 0) {
+          if (step.to === "DELIVERED") {
+            clearOrderLifecycleTimers(orderId);
+          }
           await notifyOrderLifecycleTransition(orderId, step.to);
         }
       } catch {
@@ -53,13 +111,17 @@ export function scheduleOrderLifecycleSimulation(orderId: string): void {
       }
     }, step.delayMs);
 
+    timerSet.add(timer);
     // Do not keep Node process / test runner alive for background simulation timers
     timer.unref();
   }
 }
 
-export async function previewOrder(user: AuthenticatedUser) {
-  const [cart, defaultAddress] = await Promise.all([
+export async function previewOrder(
+  user: AuthenticatedUser,
+  input?: PreviewOrderInput,
+) {
+  const [cart, selectedAddress] = await Promise.all([
     prisma.cart.findUnique({
       where: { userId: user.id },
       include: {
@@ -70,11 +132,19 @@ export async function previewOrder(user: AuthenticatedUser) {
         },
       },
     }),
-    prisma.address.findFirst({
-      where: { userId: user.id },
-      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
-    }),
+    input?.addressId
+      ? prisma.address.findFirst({
+          where: { id: input.addressId, userId: user.id },
+        })
+      : prisma.address.findFirst({
+          where: { userId: user.id },
+          orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+        }),
   ]);
+
+  if (input?.addressId && !selectedAddress) {
+    throw notFound("Selected delivery address not found");
+  }
 
   if (!cart || !cart.restaurant || cart.items.length === 0) {
     throw badRequest("Your cart is empty. Add items before previewing an order.");
@@ -90,7 +160,7 @@ export async function previewOrder(user: AuthenticatedUser) {
 
   const violations: string[] = [];
   let subtotal = 0;
-  let maxPrep = 10;
+  let maxPrep = 0;
 
   const lineItems = cart.items.map((ci) => {
     const safety = evaluateDishGuardrails(ci.dish, {
@@ -138,11 +208,11 @@ export async function previewOrder(user: AuthenticatedUser) {
   }
 
   const eta = calculateDeliveryEta({
-    prepMinutes: maxPrep,
+    prepMinutes: maxPrep || 10,
     restaurantLat: cart.restaurant.lat,
     restaurantLng: cart.restaurant.lng,
-    userLat: defaultAddress?.lat ?? null,
-    userLng: defaultAddress?.lng ?? null,
+    userLat: selectedAddress?.lat ?? null,
+    userLng: selectedAddress?.lng ?? null,
   });
 
   const cartHash = computeCartHash({
@@ -187,8 +257,8 @@ export async function previewOrder(user: AuthenticatedUser) {
     deliveryFee,
     totalAmount,
     eta,
-    deliveryAddress: defaultAddress
-      ? `${defaultAddress.label}: ${defaultAddress.line1}${defaultAddress.area ? `, ${defaultAddress.area}` : ""}, ${defaultAddress.city}`
+    deliveryAddress: selectedAddress
+      ? `${selectedAddress.label}: ${selectedAddress.line1}${selectedAddress.area ? `, ${selectedAddress.area}` : ""}, ${selectedAddress.city}`
       : null,
   };
 }
@@ -197,7 +267,7 @@ export async function placeOrder(
   user: AuthenticatedUser,
   input: PlaceOrderInput,
 ) {
-  const order = await prisma.$transaction(async (tx) => {
+  const { createdOrder: order, eta } = await prisma.$transaction(async (tx) => {
     const confirmation = await tx.orderConfirmation.findUnique({
       where: { id: input.confirmationId },
     });
@@ -246,6 +316,7 @@ export async function placeOrder(
     }
 
     let subtotal = 0;
+    let maxPrep = 0;
     const itemSnapshots = cart.items.map((ci) => {
       const safety = evaluateDishGuardrails(ci.dish, {
         diet: user.diet,
@@ -261,6 +332,9 @@ export async function placeOrder(
 
       const lineTotal = ci.dish.price * ci.quantity;
       subtotal += lineTotal;
+      if (ci.dish.prepMinutes > maxPrep) {
+        maxPrep = ci.dish.prepMinutes;
+      }
       return {
         dishId: ci.dish.id,
         dishName: ci.dish.name,
@@ -309,6 +383,7 @@ export async function placeOrder(
     }
 
     let deliveryAddressText: string | null = null;
+    let selectedAddr: { lat: number | null; lng: number | null } | null = null;
     if (input.addressId) {
       const addr = await tx.address.findFirst({
         where: { id: input.addressId, userId: user.id },
@@ -316,6 +391,7 @@ export async function placeOrder(
       if (!addr) {
         throw notFound("Selected delivery address not found");
       }
+      selectedAddr = addr;
       deliveryAddressText = `${addr.label}: ${addr.line1}${addr.area ? `, ${addr.area}` : ""}, ${addr.city}`;
     } else {
       const defaultAddr = await tx.address.findFirst({
@@ -323,9 +399,18 @@ export async function placeOrder(
         orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
       });
       if (defaultAddr) {
+        selectedAddr = defaultAddr;
         deliveryAddressText = `${defaultAddr.label}: ${defaultAddr.line1}${defaultAddr.area ? `, ${defaultAddr.area}` : ""}, ${defaultAddr.city}`;
       }
     }
+
+    const orderEta = calculateDeliveryEta({
+      prepMinutes: maxPrep || 10,
+      restaurantLat: cart.restaurant.lat,
+      restaurantLng: cart.restaurant.lng,
+      userLat: selectedAddr?.lat ?? null,
+      userLng: selectedAddr?.lng ?? null,
+    });
 
     // Atomic single-use confirmation consumption
     const claim = await tx.orderConfirmation.updateMany({
@@ -350,7 +435,7 @@ export async function placeOrder(
         subtotal,
         deliveryFee,
         totalAmount,
-        etaMinutes: confirmation.etaMinutes,
+        etaMinutes: orderEta.etaMinutes,
         deliveryAddress: deliveryAddressText,
         confirmationId: confirmation.id,
         items: {
@@ -366,11 +451,11 @@ export async function placeOrder(
       data: { restaurantId: null },
     });
 
-    return createdOrder;
+    return { createdOrder, eta: orderEta };
   });
 
   await notifyOrderLifecycleTransition(order.id, "PLACED").catch(() => {});
-  scheduleOrderLifecycleSimulation(order.id);
+  scheduleOrderLifecycleSimulation(order.id, eta);
 
   return order;
 }
@@ -551,6 +636,8 @@ export async function cancelUserOrder(
   orderId: string,
   input: CancelOrderInput,
 ) {
+  const reason = input.reason?.trim() || "Cancelled by customer";
+
   const updated = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: orderId, userId },
@@ -568,22 +655,52 @@ export async function cancelUserOrder(
       );
     }
 
-    return tx.order.update({
-      where: { id: order.id },
+    // Atomic state transition prevents TOCTOU race against lifecycle timers or manual advance
+    const claimed = await tx.order.updateMany({
+      where: {
+        id: order.id,
+        userId,
+        status: { in: ["PLACED", "ACCEPTED"] },
+      },
       data: {
         status: "CANCELLED",
         cancelledAt: new Date(),
-        cancellationReason: input.reason ?? "Cancelled by customer",
+        cancellationReason: reason,
       },
+    });
+
+    if (claimed.count !== 1) {
+      const latest = await tx.order.findUnique({
+        where: { id: order.id },
+        select: { status: true },
+      });
+      throw new AppError(
+        409,
+        "INVALID_ORDER_STATE",
+        `Order cannot be cancelled once it is ${latest?.status ?? "updated"}.`,
+      );
+    }
+
+    return tx.order.findUniqueOrThrow({
+      where: { id: order.id },
       include: { items: true },
     });
   });
 
+  clearOrderLifecycleTimers(updated.id);
   await notifyOrderLifecycleTransition(updated.id, "CANCELLED").catch(() => {});
   return updated;
 }
 
 export async function advanceUserOrderStatus(userId: string, orderId: string) {
+  if (!isOrderFastForwardEnabled()) {
+    throw new AppError(
+      403,
+      "FAST_FORWARD_DISABLED",
+      "Order fast-forward is only available in explicitly enabled test or development mode.",
+    );
+  }
+
   const updated = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findFirst({
       where: { id: orderId, userId },
@@ -612,13 +729,33 @@ export async function advanceUserOrderStatus(userId: string, orderId: string) {
             ? { outForDeliveryAt: now }
             : { deliveredAt: now };
 
-    return tx.order.update({
-      where: { id: order.id },
+    // Atomic conditional advance prevents resurrecting a CANCELLED order
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, userId, status: order.status },
       data: { status: next, ...timestampField },
+    });
+
+    if (claimed.count !== 1) {
+      const latest = await tx.order.findUnique({
+        where: { id: order.id },
+        select: { status: true },
+      });
+      throw new AppError(
+        409,
+        "INVALID_ORDER_STATE",
+        `Order in state ${latest?.status ?? "updated"} cannot advance further.`,
+      );
+    }
+
+    return tx.order.findUniqueOrThrow({
+      where: { id: order.id },
       include: { items: true },
     });
   });
 
+  if (updated.status === "DELIVERED") {
+    clearOrderLifecycleTimers(updated.id);
+  }
   await notifyOrderLifecycleTransition(updated.id, updated.status).catch(() => {});
   return updated;
 }

@@ -157,7 +157,7 @@ export async function getGroupOrderSummary(
   }
 
   let subtotal = 0;
-  let maxPrep = 10;
+  let maxPrep = 0;
 
   const items = group.items.map((item) => {
     const lineTotal = item.dish.price * item.quantity;
@@ -181,10 +181,16 @@ export async function getGroupOrderSummary(
 
   const deliveryFee = calculateDeliveryFee(subtotal);
   const totalAmount = subtotal + deliveryFee;
-  const caller =
+  const [caller, organizerAddr] = await Promise.all([
     auth?.user || auth?.participantToken
-      ? await findCallerParticipant(group.id, auth.user, auth.participantToken)
-      : null;
+      ? findCallerParticipant(group.id, auth.user, auth.participantToken)
+      : Promise.resolve(null),
+    prisma.address.findFirst({
+      where: { userId: group.organizerId },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      select: { lat: true, lng: true },
+    }),
+  ]);
 
   return {
     id: group.id,
@@ -220,9 +226,11 @@ export async function getGroupOrderSummary(
     deliveryFee,
     totalAmount,
     eta: calculateDeliveryEta({
-      prepMinutes: maxPrep,
+      prepMinutes: maxPrep || 10,
       restaurantLat: group.restaurant.lat,
       restaurantLng: group.restaurant.lng,
+      userLat: organizerAddr?.lat ?? null,
+      userLng: organizerAddr?.lng ?? null,
     }),
   };
 }
@@ -481,7 +489,7 @@ export async function checkoutGroupOrder(
   organizer: AuthenticatedUser,
   input: { addressId?: string; confirmHighValue?: boolean },
 ) {
-  const order = await prisma.$transaction(async (tx) => {
+  const { createdOrder: order, eta } = await prisma.$transaction(async (tx) => {
     const group = await tx.groupOrder.findUnique({
       where: { shareCode },
       include: {
@@ -528,7 +536,7 @@ export async function checkoutGroupOrder(
     >();
 
     let subtotal = 0;
-    let maxPrep = 10;
+    let maxPrep = 0;
 
     for (const gi of group.items) {
       const safety = evaluateDishGuardrails(gi.dish, {
@@ -608,7 +616,7 @@ export async function checkoutGroupOrder(
         });
 
     const eta = calculateDeliveryEta({
-      prepMinutes: maxPrep,
+      prepMinutes: maxPrep || 10,
       restaurantLat: group.restaurant.lat,
       restaurantLng: group.restaurant.lng,
       userLat: addr?.lat ?? null,
@@ -646,11 +654,11 @@ export async function checkoutGroupOrder(
       data: { orderId: createdOrder.id },
     });
 
-    return createdOrder;
+    return { createdOrder, eta };
   }, { maxWait: 10000, timeout: 15000 });
 
   await notifyOrderLifecycleTransition(order.id, "PLACED").catch(() => {});
-  scheduleOrderLifecycleSimulation(order.id);
+  scheduleOrderLifecycleSimulation(order.id, eta);
 
   return order;
 }

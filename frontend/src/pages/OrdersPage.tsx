@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  FastForward,
   Loader2,
   Package,
   PackageCheck,
@@ -114,9 +115,11 @@ export function OrdersPage() {
   const justPlacedId = searchParams.get("placed");
 
   const [orders, setOrders] = useState<Order[]>([]);
+  const [fastForwardEnabled, setFastForwardEnabled] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [advancingId, setAdvancingId] = useState<string | null>(null);
   const [reorderingId, setReorderingId] = useState<string | null>(null);
   const [reviewOrderId, setReviewOrderId] = useState<string | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
@@ -131,6 +134,7 @@ export function OrdersPage() {
     try {
       const res = await orderApi.list();
       setOrders(res.orders);
+      setFastForwardEnabled(Boolean(res.fastForwardEnabled));
       if (showFeedback) {
         setFeedback({
           variant: "success",
@@ -161,7 +165,10 @@ export function OrdersPage() {
     orderApi
       .list()
       .then((res) => {
-        if (!cancelled) setOrders(res.orders);
+        if (!cancelled) {
+          setOrders(res.orders);
+          setFastForwardEnabled(Boolean(res.fastForwardEnabled));
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -211,6 +218,32 @@ export function OrdersPage() {
       });
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  async function handleFastForwardOrder(orderId: string) {
+    if (advancingId) return;
+    setAdvancingId(orderId);
+    setFeedback(null);
+    try {
+      const res = await orderApi.advance(orderId);
+      setOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, ...res.order } : o)),
+      );
+      setFeedback({
+        variant: "success",
+        message: `[Test] Order advanced to ${res.order.status.replaceAll("_", " ")}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        variant: "error",
+        message:
+          err instanceof ApiError
+            ? err.message
+            : "Could not advance order status.",
+      });
+    } finally {
+      setAdvancingId(null);
     }
   }
 
@@ -292,6 +325,11 @@ export function OrdersPage() {
             const canCancel =
               !isGroupParticipant &&
               (order.status === "PLACED" || order.status === "ACCEPTED");
+            const canFastForward =
+              !isGroupParticipant &&
+              fastForwardEnabled &&
+              order.status !== "DELIVERED" &&
+              order.status !== "CANCELLED";
             return (
               <article
                 key={order.id}
@@ -418,6 +456,22 @@ export function OrdersPage() {
                         className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
                       >
                         {cancellingId === order.id ? "Cancelling..." : "Cancel"}
+                      </button>
+                    )}
+                    {canFastForward && (
+                      <button
+                        type="button"
+                        disabled={advancingId === order.id}
+                        onClick={() => void handleFastForwardOrder(order.id)}
+                        title="Testing only: advance order by one stage"
+                        aria-label={`Fast forward order ${order.id} (test only)`}
+                        className="inline-flex items-center gap-1 rounded-xl border border-dashed border-sky-dome-300 bg-sky-dome-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-dome-700 transition hover:bg-sky-dome-100 disabled:opacity-50"
+                      >
+                        <FastForward className="h-3 w-3" />
+                        {advancingId === order.id ? "Advancing..." : "Fast Forward"}
+                        <span className="rounded bg-white/80 px-1 text-[9px] font-bold uppercase tracking-wide text-sky-dome-600 ring-1 ring-sky-dome-200">
+                          Test
+                        </span>
                       </button>
                     )}
                   </div>

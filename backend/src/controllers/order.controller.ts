@@ -3,11 +3,13 @@ import { badRequest, unauthorized } from "../lib/errors";
 import {
   cancelOrderSchema,
   placeOrderSchema,
+  previewOrderSchema,
 } from "../schemas/cart.schema";
 import {
   advanceUserOrderStatus,
   cancelUserOrder,
   getUserOrderById,
+  isOrderFastForwardEnabled,
   listUserOrders,
   placeOrder,
   previewOrder,
@@ -30,7 +32,8 @@ export async function handlePreviewOrder(
   req: Request,
   res: Response,
 ): Promise<void> {
-  const preview = await previewOrder(getUser(req));
+  const input = previewOrderSchema.parse(req.body ?? {});
+  const preview = await previewOrder(getUser(req), input);
   res.status(200).json({ preview });
 }
 
@@ -48,7 +51,10 @@ export async function handleListOrders(
   res: Response,
 ): Promise<void> {
   const orders = await listUserOrders(getUser(req).id);
-  res.status(200).json({ orders });
+  res.status(200).json({
+    orders,
+    fastForwardEnabled: isOrderFastForwardEnabled(),
+  });
 }
 
 export async function handleGetOrder(

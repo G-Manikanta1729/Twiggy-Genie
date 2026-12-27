@@ -107,7 +107,7 @@ export async function viewCart(user: AuthenticatedUser): Promise<CartView> {
 
   let subtotal = 0;
   let itemCount = 0;
-  let maxPrep = 10;
+  let maxPrep = 0;
 
   const items: CartItemView[] = cart.items.map((ci) => {
     const lineTotal = ci.dish.price * ci.quantity;
@@ -157,7 +157,7 @@ export async function viewCart(user: AuthenticatedUser): Promise<CartView> {
     totalAmount,
     freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
     eta: calculateDeliveryEta({
-      prepMinutes: maxPrep,
+      prepMinutes: maxPrep || 10,
       restaurantLat: cart.restaurant.lat,
       restaurantLng: cart.restaurant.lng,
       userLat: defaultAddress?.lat ?? null,
